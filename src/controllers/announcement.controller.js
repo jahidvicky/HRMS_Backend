@@ -4,10 +4,42 @@ const { createNotification } = require("./notification.controller");
 const { notifyAnnouncement } = require("../services/emailNotify");
 const moment = require("moment-timezone");
 
+const ALL_ROLES = ["employee", "tl", "hr", "manager", "superadmin"];
+
+// Accepts array (new) or single string (legacy) → clean lowercase array
+const normalizeRoles = (targetRoles, targetRole) => {
+    let roles = Array.isArray(targetRoles) ? targetRoles : [];
+    if (!roles.length && targetRole) roles = [targetRole];
+    roles = roles.map((r) => String(r).toLowerCase());
+    return roles.includes("all") ? ["all"] : roles;
+};
+
+// Recipients = users matching selected roles OR selected specific users
+const buildRecipientQuery = (roles, users = []) => {
+    const or = [];
+    if (roles.includes("all")) or.push({ role: { $in: ALL_ROLES } });
+    else if (roles.length) or.push({ role: { $in: roles } });
+    if (users.length) or.push({ _id: { $in: users } });
+    if (!or.length) or.push({ role: { $in: ALL_ROLES } });
+
+    return { $or: or, status: "active", isDeleted: { $ne: true } };
+};
+
+// Who can SEE an announcement in their feed / unread count
+const visibleToUser = (userRole, userId) => ({
+    $or: [
+        { targetRoles: "all" },
+        { targetRoles: userRole },
+        { targetUsers: userId },
+        // old announcements (created before targetRoles existed)
+        { targetRoles: { $exists: false }, targetRole: { $in: ["all", userRole] } },
+    ],
+});
+
 // ─── CREATE (HR / Manager) ───────────────────────────────────────────────────
 const createAnnouncement = async (req, res) => {
     try {
-        const { title, body, targetRole, targetUsers, pinned, important, expiresAt } = req.body;
+        const { title, body, targetRole, targetRoles, targetUsers, pinned, important, expiresAt } = req.body;
 
         if (!title || !body) {
             return res.status(400).json({
@@ -15,12 +47,18 @@ const createAnnouncement = async (req, res) => {
                 message: "title and body are required",
             });
         }
+
+        let roles = normalizeRoles(targetRoles, targetRole);
+        const users = targetUsers || [];
+        // nothing selected at all → send to everyone
+        if (!roles.length && !users.length) roles = ["all"];
+
         const announcement = await Announcement.create({
             title,
             body,
             createdBy: req.user._id,
-            targetRole: targetRole || "all",
-            targetUsers: targetUsers || [],
+            targetRoles: roles,
+            targetUsers: users,
             pinned: pinned || false,
             important: important || false,
             expiresAt: expiresAt || null,
@@ -45,30 +83,19 @@ const createAnnouncement = async (req, res) => {
                     announcementId: announcement._id,
                 };
 
-                // Get users — only active employees
-                let query = {};
-                if (targetUsers?.length > 0) {
-                    query = { _id: { $in: targetUsers }, status: "active" };
-                } else if (targetRole === "all") {
-                    // Send only to active employees and TLs
-                    query = { role: { $in: ["employee", "tl"] }, status: "active" };
-                } else {
-                    query = { role: targetRole, status: "active" };
-                }
-
-                const users = await User.find(query)
+                // Recipients: selected roles + selected specific users (active only)
+                const recipients = await User.find(buildRecipientQuery(roles, users))
                     .select("_id email role name")
                     .lean();
 
-                const filteredUsers = users.filter(
-                    (u) =>
-                        u._id.toString() !== req.user._id.toString() &&
-                        !["hr", "manager", "superadmin"].includes(u.role)
+                // Everyone except the person who posted it
+                const filteredUsers = recipients.filter(
+                    (u) => u._id.toString() !== req.user._id.toString()
                 );
 
                 // 1. Socket Updates (Real-time)
                 filteredUsers.forEach((u) => {
-                    io.to(`user_${u._id}`).emit("newAnnouncement", populated);
+                    io?.to(`user_${u._id}`).emit("newAnnouncement", populated);
                 });
 
                 // 2. Persistent Notifications (DB + Socket)
@@ -89,13 +116,7 @@ const createAnnouncement = async (req, res) => {
                 let emailsSent = 0, emailsFailed = 0;
                 for (const u of filteredUsers) {
                     try {
-                        // Double check safeguard
-                        if (
-                            u._id.toString() === req.user._id.toString() ||
-                            ["hr", "manager", "superadmin"].includes(u.role)
-                        ) {
-                            continue;
-                        }
+                        if (u._id.toString() === req.user._id.toString()) continue;
 
                         await notifyAnnouncement(u.email, {
                             title,
@@ -142,13 +163,7 @@ const getAnnouncements = async (req, res) => {
 
         const filter = {
             $and: [
-                {
-                    $or: [
-                        { targetRole: "all" },
-                        { targetRole: userRole },
-                        { targetUsers: userId },
-                    ],
-                },
+                visibleToUser(userRole, userId),
                 {
                     $or: [
                         { expiresAt: null },
@@ -226,50 +241,34 @@ const getSingleAnnouncement = async (req, res) => {
             });
         }
 
-        // Only count actual announcement recipients: employee, tl — active only
-        const allowedRoles = ["employee", "tl"];
-        let allUsers = [];
-
-        if (announcement.targetUsers && announcement.targetUsers.length > 0) {
-            allUsers = await User.find(
-                {
-                    _id: { $in: announcement.targetUsers },
-                    role: { $in: allowedRoles },
-                    status: "active"
-                },
-                "name role"
-            );
-        } else if (announcement.targetRole === "all") {
-            // "all" should only include active employee and tl for analytics
-            allUsers = await User.find(
-                { role: { $in: allowedRoles }, status: "active" },
-                "name role"
-            );
-        } else if (allowedRoles.includes(announcement.targetRole)) {
-            allUsers = await User.find(
-                { role: announcement.targetRole, status: "active" },
-                "name role"
-            );
+        // Recipients are computed the same way as when the announcement was sent
+        let roles = normalizeRoles(announcement.targetRoles);
+        const targetUserIds = announcement.targetUsers || [];
+        if (!roles.length && !targetUserIds.length) {
+            // old announcement → fall back to the legacy single role
+            roles = normalizeRoles([], announcement.targetRole || "all");
         }
 
+        const creatorId = announcement.createdBy?._id?.toString();
+
+        // Recipients exclude the poster (they never receive their own announcement)
+        const allUsers = (
+            await User.find(buildRecipientQuery(roles, targetUserIds), "name role")
+        ).filter((u) => u._id.toString() !== creatorId);
+
+        const recipientIds = new Set(allUsers.map((u) => u._id.toString()));
 
         const uniqueReadMap = new Map();
         announcement.readBy.forEach((u) => {
-            // Exclude manager, hr, superadmin from seen list
-            if (u && allowedRoles.includes(u.role)) {
+            if (u && recipientIds.has(u._id.toString())) {
                 uniqueReadMap.set(u._id.toString(), u);
             }
         });
 
         const uniqueRead = Array.from(uniqueReadMap.values());
-        const readIds = uniqueRead.map(u => u._id.toString());
-        const creatorId = announcement.createdBy?._id?.toString();
+        const readIds = uniqueRead.map((u) => u._id.toString());
 
-        const notRead = allUsers.filter(
-            u =>
-                !readIds.includes(u._id.toString()) &&
-                u._id.toString() !== creatorId
-        );
+        const notRead = allUsers.filter((u) => !readIds.includes(u._id.toString()));
 
         res.json({
             success: true,
@@ -313,7 +312,7 @@ const markAsRead = async (req, res) => {
 // ─── UPDATE (HR / Manager) ───────────────────────────────────────────────────
 const updateAnnouncement = async (req, res) => {
     try {
-        const { title, body, targetRole, targetUsers, pinned, important, expiresAt } = req.body;
+        const { title, body, targetRole, targetRoles, targetUsers, pinned, important, expiresAt } = req.body;
 
         const announcement = await Announcement.findById(req.params.id);
 
@@ -326,8 +325,13 @@ const updateAnnouncement = async (req, res) => {
 
         if (title !== undefined) announcement.title = title;
         if (body !== undefined) announcement.body = body;
-        if (targetRole !== undefined) announcement.targetRole = targetRole;
+        if (targetRoles !== undefined || targetRole !== undefined) {
+            announcement.targetRoles = normalizeRoles(targetRoles, targetRole);
+        }
         if (targetUsers !== undefined) announcement.targetUsers = targetUsers;
+        if (!announcement.targetRoles?.length && !announcement.targetUsers?.length) {
+            announcement.targetRoles = ["all"];
+        }
         if (pinned !== undefined) announcement.pinned = pinned;
         if (important !== undefined) announcement.important = important;
         if (expiresAt !== undefined) announcement.expiresAt = expiresAt;
@@ -373,13 +377,7 @@ const getUnreadCount = async (req, res) => {
 
         const count = await Announcement.countDocuments({
             $and: [
-                {
-                    $or: [
-                        { targetRole: "all" },
-                        { targetRole: userRole },
-                        { targetUsers: userId },
-                    ],
-                },
+                visibleToUser(userRole, userId),
                 { readBy: { $ne: userId } },
                 {
                     $or: [

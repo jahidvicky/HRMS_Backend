@@ -26,6 +26,17 @@ const announcementSchema = new mongoose.Schema(
             default: "all",
         },
 
+        // New: multiple roles from the form checkboxes
+        targetRoles: {
+            type: [
+                {
+                    type: String,
+                    enum: ["all", "employee", "hr", "manager", "tl", "superadmin"],
+                },
+            ],
+            default: [],
+        },
+
         targetUsers: [
             {
                 type: mongoose.Schema.Types.ObjectId,

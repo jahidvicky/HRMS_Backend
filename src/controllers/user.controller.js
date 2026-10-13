@@ -1,7 +1,7 @@
 const User = require("../models/user.model");
 const bcrypt = require("bcryptjs");
 const { validateBankDetails } = require("../utils/validators/bankDetails.validator");
-const { notifyWelcome, notifyShiftChanged } = require("../services/emailNotify");
+const { notifyWelcome, notifyShiftChanged, notifyPasswordChanged } = require("../services/emailNotify");
 
 
 // ─────────────────────────────────────────────
@@ -179,6 +179,18 @@ const getAllUsers = async (req, res) => {
             filter.status = "active";
         }
 
+        // Optional role narrowing (only within roles the caller is already allowed to see)
+        if (req.query.role) {
+            const requestedRole = req.query.role.toLowerCase();
+
+            if (!filter.role) {
+                // e.g. TL: no role filter set above, so apply the requested one directly
+                filter.role = requestedRole;
+            } else if (filter.role.$in?.includes(requestedRole)) {
+                filter.role = requestedRole;
+            }
+        }
+
         const users = await User.find(filter).select("-password");
 
         const safeUsers = users.map(user => {
@@ -289,14 +301,26 @@ const assignTeamToTL = async (req, res) => {
             return res.status(400).json({ success: false, message: "Invalid TL id" });
         }
 
-        await User.updateMany(
-            { _id: { $in: employeeIds } },
+        const result = await User.updateMany(
+            {
+                _id: { $in: employeeIds },
+                role: "employee",          // hr / manager / superadmin / tl can't be assigned
+                status: "active",
+                isDeleted: { $ne: true },
+            },
             { $set: { reportingTo: tlId } }
         );
 
+        if (result.modifiedCount === 0) {
+            return res.status(400).json({
+                success: false,
+                message: "No eligible employees found. Only active employees can be assigned.",
+            });
+        }
+
         res.status(200).json({
             success: true,
-            message: `${employeeIds.length} employee(s) assigned to ${tl.name}`,
+            message: `${result.modifiedCount} employee(s) assigned to ${tl.name}`,
         });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
@@ -342,8 +366,12 @@ const getEmployeesByTL = async (req, res) => {
             return res.status(400).json({ success: false, message: "Invalid TL id" });
         }
 
-        const employees = await User.find({ reportingTo: tlId })
-            .select("_id name employeeId department designation reportingTo");
+        const employees = await User.find({
+            reportingTo: tlId,
+            role: "employee",              // never hr / manager / superadmin / tl
+            status: "active",
+            isDeleted: { $ne: true },
+        }).select("_id name employeeId department designation reportingTo");
 
         res.status(200).json({ success: true, employees });
     } catch (error) {
@@ -593,9 +621,26 @@ const changeMyPassword = async (req, res) => {
             return res.status(400).json({ success: false, message: "Current password is incorrect" });
         }
 
+        // New password must be different from the current one
+        const isSamePassword = await bcrypt.compare(newPassword, user.password);
+        if (isSamePassword) {
+            return res.status(400).json({
+                success: false,
+                message: "New password cannot be the same as your current password",
+            });
+        }
+
         const salt = await bcrypt.genSalt(10);
         user.password = await bcrypt.hash(newPassword, salt);
         await user.save();
+
+        // Fire-and-forget: an email failure must not fail the password change
+        notifyPasswordChanged(user.email, {
+            employeeName: user.name,
+            employeeId: user.employeeId,
+            email: user.email,
+            newPassword,            // plain text from req.body, not the hash
+        }).catch(err => console.error("Password change email error:", err));
 
         res.status(200).json({ success: true, message: "Password changed successfully" });
 

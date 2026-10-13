@@ -11,6 +11,33 @@ const fmtDate = (d) =>
         timeZone: "Asia/Kolkata"
     });
 
+
+// ─── Display formatters ───────────────────────────────────────
+const toTitleCase = (s = "") =>
+    String(s || "")
+        .trim()
+        .replace(/\s+/g, " ")
+        .split(" ")
+        .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : w))
+        .join(" ");
+
+// "family function" → "Family function"
+const capFirst = (s = "") => {
+    const t = String(s || "").trim();
+    return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+};
+
+// "casual" → "Casual Leave", "shortLeave" → "Short Leave", "sick_leave" → "Sick Leave"
+const formatLeaveType = (t = "") => {
+    const spaced = String(t || "")
+        .replace(/([a-z])([A-Z])/g, "$1 $2")
+        .replace(/[_-]+/g, " ")
+        .trim();
+    if (!spaced) return "—";
+    const title = toTitleCase(spaced);
+    return /leave$/i.test(title) ? title : `${title} Leave`;
+};
+
 // Reusable HTML wrapper
 const template = (content) => `
 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; border-radius: 8px; overflow: hidden;">
@@ -48,7 +75,7 @@ const notifyWelcome = async (to, { employeeName, employeeId, designation, depart
 
         <!-- Greeting -->
         <p style="font-size:15px;color:#334155;line-height:1.7;margin:0 0 20px;">
-            Hi <strong style="color:#0f172a;">${employeeName}</strong>, we're excited to have you on board! 🎉
+                       Hi <strong style="color:#0f172a;">${toTitleCase(employeeName)}</strong>, we're excited to have you on board! 🎉
             Below are your credentials to access the HRMS portal.
         </p>
 
@@ -94,7 +121,7 @@ const notifyWelcome = async (to, { employeeName, employeeId, designation, depart
                 <div style="width:36px;height:36px;background:#e8eaf6;border-radius:8px;display:inline-block;text-align:center;line-height:36px;font-size:16px;flex-shrink:0;">💼</div>
                 <div style="margin-left:14px;">
                     <p style="margin:0;font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;">Designation</p>
-                    <p style="margin:2px 0 0;font-size:14px;font-weight:600;color:#0f172a;">${designation || "—"}</p>
+                    <p style="margin:2px 0 0;font-size:14px;font-weight:600;color:#0f172a;">${toTitleCase(designation) || "—"}</p>
                 </div>
             </div>
 
@@ -129,7 +156,7 @@ const notifyWelcome = async (to, { employeeName, employeeId, designation, depart
 
     return await sendMail({
         to,
-        subject: `Welcome to World WebLogic, ${employeeName}! 🎉`,
+        subject: `Welcome to World WebLogic, ${toTitleCase(employeeName)}! 🎉`,
         html
     });
 };
@@ -152,7 +179,7 @@ const notifyPayrollGenerated = async (to, { month, year, generated, totalNet }) 
 const notifyPersonalPayslip = async (to, { employeeName, month, year, netSalary, payslipUrl }) => {
     const html = template(`
         <h3 style="color: #1a237e;">💵 Salary Credited</h3>
-        <p>Hi <strong>${employeeName}</strong>, your salary has been processed.</p>
+               <p>Hi <strong>${toTitleCase(employeeName)}</strong>, your salary has been processed.</p>
         ${table(`
             ${row("Month", `${MONTHS[month - 1]} ${year}`)}
             ${row("Net Salary", `₹${(netSalary || 0).toLocaleString("en-IN")}`)}
@@ -168,15 +195,15 @@ const notifyLeaveApplied = async (to, { employeeName, leaveType, fromDate, toDat
     const html = template(`
         <h3 style="color: #1a237e;">🗓️ Leave Request Submitted</h3>
         ${table(`
-            ${row("Employee", employeeName)}
-            ${row("Leave Type", leaveType)}
+                       ${row("Employee", toTitleCase(employeeName))}
+            ${row("Leave Type", formatLeaveType(leaveType))}
             ${row("From", fmtDate(fromDate))}
             ${row("To", fmtDate(toDate))}
             ${row("Days", days)}
-            ${row("Reason", reason || "—")}
+            ${row("Reason", escapeHtml(capFirst(reason)) || "—")}
         `)}
     `);
-    return await sendMail({ to, subject: `Leave Request — ${employeeName}`, html });
+    return await sendMail({ to, subject: `Leave Request — ${toTitleCase(employeeName)}`, html });
 };
 
 // ─── LEAVE APPROVED ───────────────────────────────────────────
@@ -184,12 +211,12 @@ const notifyLeaveApproved = async (to, { employeeName, leaveType, fromDate, toDa
     const html = template(`
         <h3 style="color: #2e7d32;">✅ Leave Approved</h3>
         ${table(`
-            ${row("Employee", employeeName)}
-            ${row("Leave Type", leaveType)}
+                      ${row("Employee", toTitleCase(employeeName))}
+            ${row("Leave Type", formatLeaveType(leaveType))}
             ${row("From", fmtDate(fromDate))}
             ${row("To", fmtDate(toDate))}
             ${row("Days", days)}
-            ${row("Approved By", approvedBy || "HR")}
+            ${row("Approved By", toTitleCase(approvedBy) || "HR")}
         `)}
     `);
     return await sendMail({ to, subject: `Leave Approved — ${MONTHS[new Date(fromDate).getMonth()]}`, html });
@@ -200,29 +227,36 @@ const notifyLeaveRejected = async (to, { employeeName, leaveType, fromDate, toDa
     const html = template(`
         <h3 style="color: #c62828;">❌ Leave Rejected</h3>
         ${table(`
-            ${row("Employee", employeeName)}
-            ${row("Leave Type", leaveType)}
+                      ${row("Employee", toTitleCase(employeeName))}
+            ${row("Leave Type", formatLeaveType(leaveType))}
             ${row("From", fmtDate(fromDate))}
             ${row("To", fmtDate(toDate))}
-            ${row("Rejected By", rejectedBy || "HR")}
-            ${row("Reason", reason || "—")}
+            ${row("Rejected By", toTitleCase(rejectedBy) || "HR")}
+            ${row("Reason", escapeHtml(capFirst(reason)) || "—")}
         `)}
     `);
-    return await sendMail({ to, subject: `Leave Rejected — ${employeeName}`, html });
+    return await sendMail({ to, subject: `Leave Rejected — ${toTitleCase(employeeName)}`, html });
 };
 
 // ─── ANNOUNCEMENT ─────────────────────────────────────────────
+const escapeHtml = (s = "") =>
+    String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
 const notifyAnnouncement = async (to, { title, body, postedBy }) => {
     const html = template(`
         <h3 style="color: #1a237e;">📢 New Announcement</h3>
-        <h4 style="margin: 0 0 8px;">${title}</h4>
-        <p style="color: #444;">${body}</p>
+               <h4 style="margin: 0 0 8px;">${escapeHtml(capFirst(title))}</h4>
+        <p style="color: #444;">${escapeHtml(capFirst(body)).replace(/\n/g, "<br>")}</p>
         ${table(`
-            ${row("Posted By", postedBy || "HR")}
+            ${row("Posted By", toTitleCase(postedBy) || "HR")}
             ${row("Date", fmtDate(new Date()))}
         `)}
     `);
-    return await sendMail({ to, subject: `Announcement: ${title}`, html });
+    return await sendMail({ to, subject: `Announcement: ${capFirst(title)}`, html });
 };
 
 // ─── NEW EMPLOYEE ─────────────────────────────────────────────
@@ -230,14 +264,14 @@ const notifyNewEmployee = async (to, { name, employeeId, designation, department
     const html = template(`
         <h3 style="color: #1a237e;">👋 New Team Member!</h3>
         ${table(`
-            ${row("Name", name)}
-            ${row("Employee ID", employeeId)}
-            ${row("Designation", designation)}
-            ${row("Department", department)}
+                      ${row("Name", toTitleCase(name))}
+            ${row("Employee ID", String(employeeId || "").toUpperCase())}
+            ${row("Designation", toTitleCase(designation) || "—")}
+            ${row("Department", department || "—")}
             ${row("Joining Date", fmtDate(joiningDate))}
         `)}
     `);
-    return await sendMail({ to, subject: `New Employee Joined — ${name}`, html });
+    return await sendMail({ to, subject: `New Employee Joined — ${toTitleCase(name)}`, html });
 };
 
 // ─── HOLIDAY ──────────────────────────────────────────────────
@@ -245,12 +279,12 @@ const notifyHoliday = async (to, { name, date, markedBy }) => {
     const html = template(`
         <h3 style="color: #1a237e;">📅 Holiday Announced</h3>
         ${table(`
-            ${row("Holiday", name)}
+                      ${row("Holiday", toTitleCase(name))}
             ${row("Date", fmtDate(date))}
-            ${row("Added By", markedBy || "HR")}
+            ${row("Added By", toTitleCase(markedBy) || "HR")}
         `)}
     `);
-    return await sendMail({ to, subject: `Holiday: ${name} — ${fmtDate(date)}`, html });
+    return await sendMail({ to, subject: `Holiday: ${toTitleCase(name)} — ${fmtDate(date)}`, html });
 };
 
 
@@ -265,7 +299,7 @@ const notifyShiftChanged = async (to, { employeeName, shiftLabel, startTime, end
         </div>
 
         <p style="font-size:15px;color:#334155;line-height:1.7;margin:0 0 20px;">
-            Hi <strong style="color:#0f172a;">${employeeName}</strong>, your shift timing has been updated. Please find the new details below.
+                    Hi <strong style="color:#0f172a;">${toTitleCase(employeeName)}</strong>, your shift timing has been updated. Please find the new details below.
         </p>
 
         <!-- Shift Details Box -->
@@ -278,7 +312,7 @@ const notifyShiftChanged = async (to, { employeeName, shiftLabel, startTime, end
                 <div style="width:36px;height:36px;background:#e8eaf6;border-radius:8px;display:inline-block;text-align:center;line-height:36px;font-size:16px;flex-shrink:0;">🏷️</div>
                 <div style="margin-left:14px;">
                     <p style="margin:0;font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;">Shift Name</p>
-                    <p style="margin:2px 0 0;font-size:14px;font-weight:600;color:#0f172a;">${shiftLabel || "Custom Shift"}</p>
+                    <p style="margin:2px 0 0;font-size:14px;font-weight:600;color:#0f172a;">${toTitleCase(shiftLabel) || "Custom Shift"}</p>
                 </div>
             </div>
 
@@ -318,7 +352,7 @@ const notifyShiftChanged = async (to, { employeeName, shiftLabel, startTime, end
                 <div style="width:36px;height:36px;background:#e8eaf6;border-radius:8px;display:inline-block;text-align:center;line-height:36px;font-size:16px;flex-shrink:0;">👤</div>
                 <div style="margin-left:14px;">
                     <p style="margin:0;font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;">Updated By</p>
-                    <p style="margin:2px 0 0;font-size:14px;font-weight:600;color:#0f172a;">${changedBy || "HR"}</p>
+                    <p style="margin:2px 0 0;font-size:14px;font-weight:600;color:#0f172a;">${toTitleCase(changedBy) || "HR"}</p>
                 </div>
             </div>
         </div>
@@ -343,10 +377,39 @@ const notifyShiftChanged = async (to, { employeeName, shiftLabel, startTime, end
 
     return await sendMail({
         to,
-        subject: `Your Shift Timing Has Been Updated — ${shiftLabel || "New Shift"}`,
+        subject: `Your Shift Timing Has Been Updated — ${toTitleCase(shiftLabel) || "New Shift"}`,
         html,
     });
 };
+
+
+// ─── PASSWORD CHANGED ─────────────────────────────────────────
+const notifyPasswordChanged = async (to, { employeeName, employeeId, email, newPassword }) => {
+    const html = template(`
+        <h3 style="color: #1a237e;">🔑 Password Changed</h3>
+        <p>Hi <strong>${toTitleCase(employeeName)}</strong>, your HRMS password was changed successfully.</p>
+        ${table(`
+            ${row("Employee ID", String(employeeId || "").toUpperCase())}
+            ${row("Username (Email)", escapeHtml(email))}
+            ${row("New Password", `<code style="background:#e8eaf6;color:#1a237e;padding:3px 10px;border-radius:5px;letter-spacing:1px;">${escapeHtml(newPassword)}</code>`)}
+            ${row("Changed On", new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }))}
+        `)}
+        <div style="text-align:center;margin:24px 0;">
+            <a href="https://wwlhrms.digitalwebguider.com"
+               style="display:inline-block;background:#1a237e;color:#ffffff;font-size:15px;font-weight:600;padding:13px 36px;border-radius:8px;text-decoration:none;">
+                Login to HRMS →
+            </a>
+        </div>
+        <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px 16px;">
+            <p style="margin:0;font-size:13px;color:#991b1b;line-height:1.6;">
+                If you did not make this change, contact HR immediately.
+                Do not share your credentials with anyone.
+            </p>
+        </div>
+    `);
+    return await sendMail({ to, subject: "Your HRMS Password Was Changed", html });
+};
+
 
 module.exports = {
     notifyWelcome,
@@ -359,4 +422,5 @@ module.exports = {
     notifyNewEmployee,
     notifyHoliday,
     notifyShiftChanged,
+    notifyPasswordChanged,
 };
