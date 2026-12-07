@@ -1,6 +1,16 @@
 const Ticket = require("../models/ticket.model");
 const User = require("../models/user.model");
 const { createNotification, broadcastNotification } = require("./notification.controller");
+const { makePrivateFileUrl } = require("../utils/privateFiles");
+
+const secureTicket = (ticket, userId) => {
+    const result = ticket?.toObject ? ticket.toObject() : { ...ticket };
+    result.attachments = (result.attachments || []).map((attachment) => ({
+        ...attachment,
+        url: makePrivateFileUrl(userId, attachment.url, "tickets"),
+    }));
+    return result;
+};
 
 const createTicket = async (req, res) => {
     try {
@@ -50,7 +60,7 @@ const createTicket = async (req, res) => {
         res.status(201).json({
             success: true,
             message: "Ticket raised successfully",
-            ticket: populated,
+            ticket: secureTicket(populated, req.user._id),
         });
     } catch (error) {
         console.error("═══ createTicket ERROR ═══", error);
@@ -75,7 +85,7 @@ const getMyTickets = async (req, res) => {
         res.status(200).json({
             success: true,
             count: tickets.length,
-            tickets,
+            tickets: tickets.map((ticket) => secureTicket(ticket, req.user._id)),
         });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
@@ -102,7 +112,7 @@ const getAllTickets = async (req, res) => {
         res.status(200).json({
             success: true,
             count: tickets.length,
-            tickets,
+            tickets: tickets.map((ticket) => secureTicket(ticket, req.user._id)),
         });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
@@ -136,7 +146,7 @@ const getSingleTicket = async (req, res) => {
             });
         }
 
-        res.status(200).json({ success: true, ticket });
+        res.status(200).json({ success: true, ticket: secureTicket(ticket, req.user._id) });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
     }

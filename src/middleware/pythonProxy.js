@@ -1,7 +1,8 @@
 const axios = require("axios");
 
 const PYTHON_URL = process.env.PYTHON_SERVICE_URL || "http://localhost:8000";
-const PYTHON_API_KEY = process.env.PYTHON_ENGINE_API_KEY || "dev-secret-key-12345";
+const PYTHON_API_KEY = process.env.PYTHON_ENGINE_API_KEY;
+if (!PYTHON_API_KEY || !PYTHON_API_KEY.trim()) throw new Error("PYTHON_ENGINE_API_KEY must be configured for the Python service");
 
 // Reusable axios instance for all Python service calls
 const pythonClient = axios.create({

@@ -16,18 +16,54 @@ const protect = async (req, res, next) => {
             });
         }
 
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        const decoded = jwt.verify(
+            token,
+            process.env.JWT_SECRET,
+            {
+                algorithms: ["HS256"],
+            }
+        );
+
+        if (!decoded.id || !decoded.sessionId) {
+            return res.status(401).json({
+                success: false,
+                message:
+                    "Invalid session. Please sign in again.",
+            });
+        }
 
         const user = await User.findById(decoded.id);
 
-        if (!user) {
+        if (
+            !user ||
+            user.status !== "active" ||
+            user.isDeleted
+        ) {
             return res.status(401).json({
                 success: false,
-                message: "User not found",
+                message: "Account is unavailable.",
+            });
+        }
+
+        const validSession = user.sessions?.some(
+            (session) =>
+                session.sessionId === decoded.sessionId
+        );
+
+        if (!validSession) {
+            return res.status(401).json({
+                success: false,
+                message:
+                    "Session has been revoked. Please sign in again.",
             });
         }
 
         req.user = user;
+
+        // Preserve compatibility with existing controllers
+        req.user.sessionId = decoded.sessionId;
+
+        req.sessionId = decoded.sessionId;
 
         next();
     } catch (error) {

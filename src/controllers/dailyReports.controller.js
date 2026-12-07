@@ -1,6 +1,14 @@
 const DailyReport = require("../models/dailyReports.model");
 const fs = require("fs");
 const path = require("path");
+const { makePrivateFileUrl } = require("../utils/privateFiles");
+const { canUpdateReportStatus } = require("../utils/securityRules");
+
+const secureReport = (report, userId) => {
+    const result = report?.toObject ? report.toObject() : { ...report };
+    if (result.file) result.file = makePrivateFileUrl(userId, result.file, "daily-reports");
+    return result;
+};
 
 // ─────────────────────────────────────────────
 // @desc    Create / Submit a daily report
@@ -9,7 +17,7 @@ const path = require("path");
 // ─────────────────────────────────────────────
 const createDailyReport = async (req, res) => {
     try {
-        const { task_name, day, status, message } = req.body;
+        const { task_name, day, message } = req.body;
 
         if (!task_name || !day) {
             return res.status(400).json({
@@ -21,7 +29,7 @@ const createDailyReport = async (req, res) => {
         const reportData = {
             task_name,
             day,
-            status: status || "pending",
+            status: "pending",
             message: message || "",
             file: req.file ? req.file.path : "",
             user: req.user._id,
@@ -32,7 +40,7 @@ const createDailyReport = async (req, res) => {
         return res.status(201).json({
             success: true,
             message: "Daily report submitted successfully.",
-            data: report,
+            data: secureReport(report, req.user._id),
         });
     } catch (error) {
         console.error("createDailyReport error:", error);
@@ -68,7 +76,7 @@ const getAllDailyReports = async (req, res) => {
         return res.status(200).json({
             success: true,
             count: reports.length,
-            data: reports,
+            data: reports.map((report) => secureReport(report, req.user._id)),
         });
     } catch (error) {
         console.error("getAllDailyReports error:", error);
@@ -106,7 +114,7 @@ const getDailyReportById = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            data: report,
+            data: secureReport(report, req.user._id),
         });
     } catch (error) {
         console.error("getDailyReportById error:", error);
@@ -135,7 +143,7 @@ const updateDailyReport = async (req, res) => {
             return res.status(403).json({ success: false, message: "Not authorized to edit this report." });
         }
 
-        const { task_name, day, status, message } = req.body;
+        const { task_name, day, message } = req.body;
 
         // If a new file is uploaded, delete the old one from disk
         if (req.file) {
@@ -147,7 +155,6 @@ const updateDailyReport = async (req, res) => {
 
         if (task_name !== undefined) report.task_name = task_name;
         if (day !== undefined) report.day = day;
-        if (status !== undefined) report.status = status;
         if (message !== undefined) report.message = message;
 
         const updatedReport = await report.save();
@@ -155,7 +162,7 @@ const updateDailyReport = async (req, res) => {
         return res.status(200).json({
             success: true,
             message: "Daily report updated successfully.",
-            data: updatedReport,
+            data: secureReport(updatedReport, req.user._id),
         });
     } catch (error) {
         console.error("updateDailyReport error:", error);
@@ -175,6 +182,9 @@ const updateDailyReport = async (req, res) => {
 // ─────────────────────────────────────────────
 const updateReportStatus = async (req, res) => {
     try {
+        if (!canUpdateReportStatus(req.user)) {
+            return res.status(403).json({ success: false, message: "Only HR or management may update report status." });
+        }
         const { status } = req.body;
 
         if (!["pending", "completed"].includes(status)) {
@@ -184,11 +194,7 @@ const updateReportStatus = async (req, res) => {
             });
         }
 
-        const report = await DailyReport.findByIdAndUpdate(
-            req.params.id,
-            { status },
-            { new: true, runValidators: true }
-        );
+        const report = await DailyReport.findById(req.params.id);
 
         if (!report) {
             return res.status(404).json({
@@ -197,10 +203,13 @@ const updateReportStatus = async (req, res) => {
             });
         }
 
+        report.status = status;
+        await report.save();
+
         return res.status(200).json({
             success: true,
             message: `Report status updated to '${status}'.`,
-            data: report,
+            data: secureReport(report, req.user._id),
         });
     } catch (error) {
         console.error("updateReportStatus error:", error);
@@ -245,7 +254,7 @@ const sendDailyReport = async (req, res) => {
         return res.status(200).json({
             success: true,
             message: "Report sent successfully.",
-            data: updatedReport,
+            data: secureReport(updatedReport, req.user._id),
         });
     } catch (error) {
         console.error("sendDailyReport error:", error);
@@ -279,7 +288,7 @@ const getEmployeeDailyReports = async (req, res) => {
         return res.status(200).json({
             success: true,
             count: reports.length,
-            data: reports,
+            data: reports.map((report) => secureReport(report, req.user._id)),
         });
     } catch (error) {
         console.error("getEmployeeDailyReports error:", error);

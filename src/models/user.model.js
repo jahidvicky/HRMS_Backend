@@ -27,6 +27,17 @@ const userSchema = new mongoose.Schema(
             minlength: 6,
             select: false,
         },
+        passwordResetTokenHash: {
+            type: String,
+            select: false,
+            index: true,
+            sparse: true,
+        },
+
+        passwordResetExpires: {
+            type: Date,
+            select: false,
+        },
 
         role: {
             type: String,
@@ -431,10 +442,30 @@ const userSchema = new mongoose.Schema(
 
 userSchema.methods.toJSON = function () {
     const obj = this.toObject();
-    delete obj.password;
 
-    if (!["hr", "manager", "superadmin"].includes(this.role)) {
-        delete obj.governmentId;
+    delete obj.password;
+    delete obj.passwordResetTokenHash;
+    delete obj.passwordResetExpires;
+
+    // Session details belong in the dedicated session API
+    delete obj.sessions;
+
+    // Do not expose push notification credentials
+    delete obj.fcmToken;
+
+    // Hide device credentials from general user responses
+    if (Array.isArray(obj.approvedDevices)) {
+        obj.approvedDevices = obj.approvedDevices.map(
+            ({ deviceToken, ...device }) => device
+        );
+    }
+
+    if (
+        !["hr", "manager", "superadmin"].includes(
+            this.role
+        )
+    ) {
+        delete obj.governmentIds;
         delete obj.bankDetails;
     }
 

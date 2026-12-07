@@ -80,7 +80,6 @@ router.post(
 router.post(
     "/capture-upload",
     protect,
-    allowRoles("employee", "tl", "manager", "hr", "superadmin"),
     uploadCapture
 );
 

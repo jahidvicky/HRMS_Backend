@@ -64,7 +64,7 @@ const table = (rows) => `
 </table>`;
 
 // ─── WELCOME EMAIL ────────────────────────────────────────────
-const notifyWelcome = async (to, { employeeName, employeeId, designation, department, password }) => {
+const notifyWelcome = async (to, { employeeName, employeeId, designation, department, resetUrl }) => {
     const html = template(`
         <!-- Header -->
         <div style="text-align:center;margin-bottom:28px;">
@@ -105,14 +105,12 @@ const notifyWelcome = async (to, { employeeName, employeeId, designation, depart
                 </div>
             </div>
 
-            <!-- Password -->
+            <!-- Secure password setup -->
             <div style="display:flex;align-items:center;padding:14px 18px;border-bottom:1px solid #f1f5f9;">
                 <div style="width:36px;height:36px;background:#e8eaf6;border-radius:8px;display:inline-block;text-align:center;line-height:36px;font-size:16px;flex-shrink:0;">🔑</div>
                 <div style="margin-left:14px;">
-                    <p style="margin:0;font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;">Password</p>
-                    <p style="margin:2px 0 0;">
-                        <code style="font-size:14px;font-weight:600;color:#1a237e;background:#e8eaf6;padding:3px 10px;border-radius:5px;letter-spacing:1px;">${password}</code>
-                    </p>
+                    <p style="margin:0;font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;">Password setup</p>
+                    <p style="margin:2px 0 0;font-size:14px;color:#1a237e;">Use the secure, single-use setup link below.</p>
                 </div>
             </div>
 
@@ -138,9 +136,9 @@ const notifyWelcome = async (to, { employeeName, employeeId, designation, depart
 
         <!-- Login Button -->
         <div style="text-align:center;margin:0 0 24px;">
-            <a href="https://wwlhrms.digitalwebguider.com"
+            <a href="${escapeHtml(resetUrl)}"
                style="display:inline-block;background:#1a237e;color:#ffffff;font-size:15px;font-weight:600;padding:13px 36px;border-radius:8px;text-decoration:none;letter-spacing:0.3px;">
-                Login to HRMS →
+                Set your password →
             </a>
         </div>
 
@@ -148,8 +146,7 @@ const notifyWelcome = async (to, { employeeName, employeeId, designation, depart
         <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px 16px;display:flex;align-items:flex-start;gap:10px;">
             <span style="font-size:16px;line-height:1.4;flex-shrink:0;">⚠️</span>
             <p style="margin:0;font-size:13px;color:#991b1b;line-height:1.6;">
-                Please change your password immediately after your first login.
-                Do not share your credentials with anyone.
+                This link expires in one hour and can only be used once.
             </p>
         </div>
     `);
@@ -384,14 +381,13 @@ const notifyShiftChanged = async (to, { employeeName, shiftLabel, startTime, end
 
 
 // ─── PASSWORD CHANGED ─────────────────────────────────────────
-const notifyPasswordChanged = async (to, { employeeName, employeeId, email, newPassword }) => {
+const notifyPasswordChanged = async (to, { employeeName, employeeId, email }) => {
     const html = template(`
         <h3 style="color: #1a237e;">🔑 Password Changed</h3>
         <p>Hi <strong>${toTitleCase(employeeName)}</strong>, your HRMS password was changed successfully.</p>
         ${table(`
             ${row("Employee ID", String(employeeId || "").toUpperCase())}
             ${row("Username (Email)", escapeHtml(email))}
-            ${row("New Password", `<code style="background:#e8eaf6;color:#1a237e;padding:3px 10px;border-radius:5px;letter-spacing:1px;">${escapeHtml(newPassword)}</code>`)}
             ${row("Changed On", new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }))}
         `)}
         <div style="text-align:center;margin:24px 0;">
@@ -410,6 +406,16 @@ const notifyPasswordChanged = async (to, { employeeName, employeeId, email, newP
     return await sendMail({ to, subject: "Your HRMS Password Was Changed", html });
 };
 
+const notifyPasswordReset = async (to, { resetUrl }) => {
+    const html = template(`
+        <h3 style="color:#1a237e;">Set or reset your HRMS password</h3>
+        <p>Use the single-use link below. It expires in one hour.</p>
+        <p><a href="${escapeHtml(resetUrl)}">Continue to secure password setup</a></p>
+        <p>If you did not request this, ignore this email.</p>
+    `);
+    return sendMail({ to, subject: "HRMS password setup link", html });
+};
+
 
 module.exports = {
     notifyWelcome,
@@ -423,4 +429,5 @@ module.exports = {
     notifyHoliday,
     notifyShiftChanged,
     notifyPasswordChanged,
+    notifyPasswordReset,
 };

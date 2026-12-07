@@ -175,13 +175,17 @@ const applyLeave = async (req, res) => {
             });
         }
 
-        // ── Block past-date leave applications ────
-        const today = moment.tz("Asia/Kolkata").startOf("day").toDate();
+        // ── past-date leave applications ────
+        const minAllowedDate = moment
+            .tz("Asia/Kolkata")
+            .startOf("day")
+            .subtract(10, "days")
+            .toDate();
 
-        if (from < today) {
+        if (from < minAllowedDate) {
             return res.status(400).json({
                 success: false,
-                message: "Cannot apply leave for past dates. Contact HR for retroactive leave.",
+                message: "You can only apply for leave up to 10 days in the past. Contact HR for older dates.",
             });
         }
 
@@ -283,7 +287,7 @@ const applyLeave = async (req, res) => {
         if (skipTL) {
             broadcastNotification(
                 io,
-                ["hr", "manager","superadmin"],
+                ["hr", "manager", "superadmin"],
                 "New Leave Request 📋",
                 `${userName} applied for ${type} leave (${totalDays} day${totalDays > 1 ? "s" : ""})`,
                 "leave_applied",

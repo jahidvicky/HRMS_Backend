@@ -4,6 +4,7 @@ const ActivityLog = require("../models/activityLog.model");
 const Attendance = require("../models/attendance.model");
 const User = require("../models/user.model");
 const CaptureRequest = require("../models/captureRequest.model");
+const { canUploadCapture } = require("../utils/securityRules");
 
 // ─────────────────────────────────────────────
 //  APP CLASSIFICATION LISTS
@@ -636,6 +637,9 @@ const getAppDetailReport = async (req, res) => {
 const requestCapture = async (req, res) => {
     try {
         const { userId } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(userId)) return res.status(400).json({ success: false, message: "Invalid employee ID" });
+        const targetUser = await User.findById(userId).select("role status");
+        if (!targetUser || targetUser.status !== "active") return res.status(404).json({ success: false, message: "Active employee not found" });
         const hrId = req.user._id;
         // Create a pending capture record
         const capture = await CaptureRequest.create({
@@ -672,28 +676,36 @@ const requestCapture = async (req, res) => {
 // ─────────────────────────────────────────────
 const uploadCapture = async (req, res) => {
     try {
-        const { captureId, screenshot, status } = req.body;
+        const { captureId, screenshot, status, deviceToken } = req.body;
 
-        if (!captureId) {
+        if (!mongoose.Types.ObjectId.isValid(captureId)) {
             return res.status(400).json({ success: false, message: "captureId required" });
         }
+
+        const approvedDevice = deviceToken && await User.findOne({
+            _id: req.user._id,
+            "approvedDevices.deviceToken": deviceToken,
+        }).select("_id");
+        if (!approvedDevice) return res.status(403).json({ success: false, message: "Approved desktop agent required" });
 
         // Agent can explicitly signal failure
         const resolvedStatus = status === "failed" ? "failed" : "completed";
 
-        const capture = await CaptureRequest.findByIdAndUpdate(
-            captureId,
-            {
-                screenshot: screenshot || null,
-                status: resolvedStatus,
-                completedAt: new Date(),
-            },
-            { new: true }
-        );
+        const capture = await CaptureRequest.findById(captureId);
 
         if (!capture) {
             return res.status(404).json({ success: false, message: "Capture not found" });
         }
+        if (capture.employee.toString() !== req.user._id.toString()) {
+            return res.status(403).json({ success: false, message: "Capture belongs to another employee" });
+        }
+        if (!canUploadCapture({ actor: req.user, capture, hasApprovedDevice: Boolean(approvedDevice) })) {
+            return res.status(409).json({ success: false, message: "Capture has already been processed" });
+        }
+        capture.screenshot = screenshot || null;
+        capture.status = resolvedStatus;
+        capture.completedAt = new Date();
+        await capture.save();
 
         const io = req.app.get("io");
         if (io) {

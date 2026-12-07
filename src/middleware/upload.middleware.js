@@ -1,6 +1,7 @@
 const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
+const { randomUUID } = require("crypto");
 
 // Pass a destination folder — defaults to "uploads/misc/" if not provided
 const createUpload = (folder = "uploads/misc/") => {
@@ -14,20 +15,19 @@ const createUpload = (folder = "uploads/misc/") => {
             cb(null, folder);
         },
         filename: (req, file, cb) => {
-            const ext = path.extname(file.originalname);
-            const base = path.basename(file.originalname, ext);
-            cb(null, `${base}_${Date.now()}${ext}`);
+            const ext = path.extname(file.originalname).toLowerCase();
+            cb(null, `${randomUUID()}${ext}`);
         },
     });
 
     const fileFilter = (req, file, cb) => {
-        // Allow images
-        if (file.mimetype.startsWith("image/")) {
+        const ext = path.extname(file.originalname).toLowerCase();
+        const imageTypes = new Map([[".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".png", "image/png"], [".gif", "image/gif"], [".webp", "image/webp"]]);
+        if (imageTypes.get(ext) === file.mimetype) {
             return cb(null, true);
         }
 
-        // Allow PDF
-        if (file.mimetype === "application/pdf") {
+        if (ext === ".pdf" && file.mimetype === "application/pdf") {
             return cb(null, true);
         }
 

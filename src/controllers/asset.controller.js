@@ -7,6 +7,7 @@ const Tesseract = require("tesseract.js");
 const fs = require("fs");
 const path = require("path");
 const sharp = require("sharp");
+const { makePrivateFileUrl } = require("../utils/privateFiles");
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -18,6 +19,12 @@ const buildHistoryEntry = (action, note, req, status = "") => ({
     changedBy: req.user.name,
     changedById: req.user._id,
     date: new Date(),
+});
+
+const secureAssetList = (items, userId) => (items || []).map((item) => {
+    const asset = item.toObject ? item.toObject() : { ...item };
+    if (asset.photoUrl) asset.photoUrl = makePrivateFileUrl(userId, asset.photoUrl, "assets");
+    return asset;
 });
 
 // ─── @desc    Get logged-in employee's own assets
@@ -39,7 +46,7 @@ const getMyAssets = asyncHandler(async (req, res) => {
         success: true,
         data: {
             employee: record.employee,
-            assets: record.assets,
+            assets: secureAssetList(record.assets, req.user._id),
             deskNumber: record.deskNumber,
             systemPassword: record.systemPassword,
         },
@@ -76,7 +83,7 @@ const getEmployeeAssets = asyncHandler(async (req, res) => {
     res.status(200).json({
         success: true,
         employee: record.employee,
-        assets: record.assets,
+        assets: secureAssetList(record.assets, req.user._id),
         deskNumber: record.deskNumber,
         systemPassword: record.systemPassword,
     });
@@ -196,7 +203,7 @@ const uploadAssetPhoto = asyncHandler(async (req, res) => {
     asset.history.push(buildHistoryEntry("photo_uploaded", "Asset photo updated", req));
     await record.save();
 
-    res.status(200).json({ success: true, message: "Photo uploaded successfully", data: { photoUrl: asset.photoUrl } });
+    res.status(200).json({ success: true, message: "Photo uploaded successfully", data: { photoUrl: makePrivateFileUrl(req.user._id, asset.photoUrl, "assets") } });
 });
 
 // ─── @desc    Update desk number

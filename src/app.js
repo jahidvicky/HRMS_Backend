@@ -10,6 +10,7 @@ const { Server } = require("socket.io");
 
 // Routes
 const authRoutes = require("./routes/auth.routes");
+const privateFileRoutes = require("./routes/privateFile.routes");
 const userRoutes = require("./routes/user.routes");
 const attendanceRoutes = require("./routes/attendance.routes");
 const leaveRoutes = require("./routes/leave.routes");
@@ -61,6 +62,7 @@ const authLimiter = rateLimit({
     message: "Too many attempts, please try again after 15 minutes",
 });
 app.use("/api/auth/login", authLimiter);
+app.use("/api/auth/password-reset", authLimiter);
 app.use("/api/auth/signup", authLimiter);
 
 if (isProd) {
@@ -90,12 +92,13 @@ app.use((req, res, next) => {
 });
 
 app.use(
-    "/uploads",
+    "/uploads/avatars",
     (req, res, next) => {
+        if (/\.svg$/i.test(req.path)) return res.status(404).end();
         res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
         next();
     },
-    express.static("uploads")
+    express.static("uploads/avatars")
 );
 app.use("/updates", express.static("updates"));
 
@@ -192,6 +195,7 @@ app.get("/", (req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/private-files", privateFileRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/attendance", attendanceRoutes);
 app.use("/api/leave", leaveRoutes);

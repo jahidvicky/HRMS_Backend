@@ -2,6 +2,29 @@ const User = require("../models/user.model");
 const bcrypt = require("bcryptjs");
 const { validateBankDetails } = require("../utils/validators/bankDetails.validator");
 const { notifyWelcome, notifyShiftChanged, notifyPasswordChanged } = require("../services/emailNotify");
+const { makePrivateFileUrl } = require("../utils/privateFiles");
+const { canChangeRole } = require("../utils/securityRules");
+
+const isProd =
+    process.env.NODE_ENV === "production";
+
+const FRONTEND_URL = isProd
+    ? "https://wwlhrms.digitalwebguider.com"
+    : "http://localhost:5173";
+
+const secureDocumentLinks = (documents, userId) => {
+    const result = documents?.toObject ? documents.toObject() : { ...(documents || {}) };
+    for (const key of ["aadhaar", "pan", "passbook"]) {
+        if (result[key]?.url) result[key].url = makePrivateFileUrl(userId, result[key].url, "documents");
+    }
+    if (Array.isArray(result.others)) {
+        result.others = result.others.map((doc) => ({
+            ...doc,
+            url: doc.url ? makePrivateFileUrl(userId, doc.url, "documents") : "",
+        }));
+    }
+    return result;
+};
 
 
 // ─────────────────────────────────────────────
@@ -132,12 +155,20 @@ const createUserByHR = async (req, res) => {
             ...(reportingTo ? { reportingTo } : {}),
         });
 
+        const crypto = require("crypto");
+        const resetToken = crypto.randomBytes(32).toString("hex");
+        user.passwordResetTokenHash = crypto.createHash("sha256").update(resetToken).digest("hex");
+        user.passwordResetExpires = new Date(Date.now() + 60 * 60 * 1000);
+        await user.save();
+
         await notifyWelcome(email, {
             employeeName: name,
             employeeId: user.employeeId,
             designation: designation || "",
             department: department || "",
-            password: password,
+
+            resetUrl:
+                `${FRONTEND_URL}/reset-password?token=${encodeURIComponent(resetToken)}`,
         });
 
         res.status(201).json({
@@ -417,13 +448,36 @@ const unassignEmployeeFromTL = async (req, res) => {
 // ─────────────────────────────────────────────
 const updateUser = async (req, res) => {
     try {
-        const updates = req.body;
-        const flatUpdates = { ...updates };
-        delete flatUpdates.password;
+        const updates = req.body || {};
+        const targetId = req.params.id;
+        const target = await User.findById(targetId).select("role");
+        if (!target) return res.status(404).json({ success: false, message: "User not found" });
+
+        const allowedFields = ["name", "email", "phone", "department", "designation", "joiningDate", "status", "reportingTo", "salary", "shift", "employmentType", "noticePeriod", "probationEndDate"];
+        const flatUpdates = {};
+        for (const field of allowedFields) {
+            if (Object.prototype.hasOwnProperty.call(updates, field)) flatUpdates[field] = updates[field];
+        }
+
+        if (Object.prototype.hasOwnProperty.call(updates, "role")) {
+            const requestedRole = String(updates.role).toLowerCase();
+            if (!["employee", "tl", "manager", "hr", "superadmin"].includes(requestedRole)) {
+                return res.status(400).json({ success: false, message: "Invalid role" });
+            }
+            if (!canChangeRole(req.user, { _id: targetId, role: target.role }, requestedRole)) {
+                return res.status(403).json({ success: false, message: "Only a superadmin may change another user's role" });
+            }
+            if (requestedRole !== target.role) {
+                if (req.user.role !== "superadmin" || req.user._id.toString() === targetId) {
+                    return res.status(403).json({ success: false, message: "Only a superadmin may change another user's role" });
+                }
+                flatUpdates.role = requestedRole;
+            }
+        }
 
         // Manager / Superadmin are org-wide roles — strip department/designation
         // if the target role is (or is being changed to) one of these.
-        const targetRole = (updates.role || "").toLowerCase();
+        const targetRole = (flatUpdates.role || target.role || "").toLowerCase();
         if (["manager", "superadmin"].includes(targetRole)) {
             flatUpdates.department = null;
             flatUpdates.designation = "";
@@ -442,7 +496,7 @@ const updateUser = async (req, res) => {
         const user = await User.findByIdAndUpdate(
             req.params.id,
             { $set: flatUpdates },
-            { new: true, runValidators: false }
+            { new: true, runValidators: true }
         ).select("-password");
 
         if (!user) {
@@ -607,10 +661,28 @@ const changeMyPassword = async (req, res) => {
     try {
         const { currentPassword, newPassword } = req.body;
 
-        if (!currentPassword || !newPassword) {
+        if (
+            typeof currentPassword !== "string" ||
+            !currentPassword ||
+            Buffer.byteLength(currentPassword, "utf8") > 72 ||
+            typeof newPassword !== "string" ||
+            !newPassword
+        ) {
             return res.status(400).json({
                 success: false,
-                message: "currentPassword and newPassword are required",
+                message:
+                    "Valid current and new passwords are required.",
+            });
+        }
+
+        if (
+            newPassword.length < 12 ||
+            Buffer.byteLength(newPassword, "utf8") > 72
+        ) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "New password must contain at least 12 characters and no more than 72 UTF-8 bytes.",
             });
         }
 
@@ -630,16 +702,51 @@ const changeMyPassword = async (req, res) => {
             });
         }
 
-        const salt = await bcrypt.genSalt(10);
-        user.password = await bcrypt.hash(newPassword, salt);
-        await user.save();
+        const passwordHash = await bcrypt.hash(
+            newPassword,
+            12
+        );
 
+        const updateResult = await User.updateOne(
+            {
+                _id: user._id,
+                password: user.password,
+                status: "active",
+                isDeleted: { $ne: true },
+                "sessions.sessionId": req.sessionId,
+            },
+            {
+                $set: {
+                    password: passwordHash,
+                },
+
+                $unset: {
+                    passwordResetTokenHash: 1,
+                    passwordResetExpires: 1,
+                },
+
+                $pull: {
+                    sessions: {
+                        sessionId: {
+                            $ne: req.sessionId,
+                        },
+                    },
+                },
+            }
+        );
+
+        if (!updateResult.matchedCount) {
+            return res.status(409).json({
+                success: false,
+                message:
+                    "Account credentials changed. Please sign in again.",
+            });
+        }
         // Fire-and-forget: an email failure must not fail the password change
         notifyPasswordChanged(user.email, {
             employeeName: user.name,
             employeeId: user.employeeId,
             email: user.email,
-            newPassword,            // plain text from req.body, not the hash
         }).catch(err => console.error("Password change email error:", err));
 
         res.status(200).json({ success: true, message: "Password changed successfully" });
@@ -959,7 +1066,7 @@ const uploadEmployeeDocument = async (req, res) => {
         res.status(200).json({
             success: true,
             message: "Document uploaded successfully",
-            documents: user.documents,
+            documents: secureDocumentLinks(user.documents, req.user._id),
         });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
@@ -992,7 +1099,7 @@ const getEmployeeDocuments = async (req, res) => {
 
         if (!user) return res.status(404).json({ success: false, message: "User not found" });
 
-        res.status(200).json({ success: true, documents: user.documents });
+        res.status(200).json({ success: true, documents: secureDocumentLinks(user.documents, req.user._id) });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
     }

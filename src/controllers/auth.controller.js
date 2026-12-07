@@ -2,6 +2,26 @@ const User = require("../models/user.model");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { v4: uuidv4 } = require("uuid");
+const crypto = require("crypto");
+const AuthAttempt = require("../models/authAttempt.model");
+
+const {
+    notifyPasswordReset,
+    notifyPasswordChanged
+} = require("../services/emailNotify");
+
+// Match the existing app.js environment configuration
+const isProd = process.env.NODE_ENV === "production";
+
+const FRONTEND_URL = isProd
+    ? "https://wwlhrms.digitalwebguider.com"
+    : "http://localhost:5173";
+
+// Used to reduce timing differences for unknown accounts
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
+    crypto.randomBytes(32).toString("hex"),
+    10
+);
 
 // ─────────────────────────────────────────────
 //  PARSE DEVICE INFO FROM USER-AGENT
@@ -98,6 +118,10 @@ const parseUserAgentDetails = (userAgent = "") => {
 
 
 const generateToken = (user, sessionId) => {
+    if (!sessionId) {
+        throw new Error("Session ID is required");
+    }
+
     return jwt.sign(
         {
             id: user._id,
@@ -105,7 +129,10 @@ const generateToken = (user, sessionId) => {
             sessionId,
         },
         process.env.JWT_SECRET,
-        { expiresIn: "15d" }
+        {
+            expiresIn: "15d",
+            algorithm: "HS256",
+        }
     );
 };
 
@@ -165,12 +192,21 @@ const login = async (req, res) => {
     try {
         const { email, password, deviceUUID, productId, hostname, os } = req.body;
 
-        const user = await User.findOne({ email }).select("+password");
+        const user = await User.findOne({
+            email,
+            isDeleted: { $ne: true },
+        }).select("+password");
 
-        if (!user) {
-            return res.status(400).json({
+        const isMatch = await bcrypt.compare(
+            password,
+            user?.password || DUMMY_PASSWORD_HASH
+        );
+
+        if (!user || !isMatch) {
+            return res.status(401).json({
                 success: false,
-                message: "Invalid email or password",
+                message: "Invalid email or password.",
+                ...req.loginAttemptInfo,
             });
         }
 
@@ -178,46 +214,68 @@ const login = async (req, res) => {
             return res.status(403).json({
                 success: false,
                 message: "Your account is inactive. Contact HR.",
+                ...req.loginAttemptInfo,
             });
         }
 
-        const isMatch = await bcrypt.compare(password, user.password);
-
-        if (!isMatch) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid email or password",
-            });
-        }
-
-        user.lastLogin = new Date();
-
-        // Create a new session
         const sessionId = uuidv4();
-        const userAgent = req.headers["user-agent"] || "";
+
+        const userAgent =
+            req.headers["user-agent"] || "";
+
         const ipAddress =
-            req.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
+            req.ip ||
             req.socket?.remoteAddress ||
             "";
 
         const deviceInfo = parseDeviceInfo(userAgent);
 
-        // Keep max 10 sessions (drop oldest first)
-        if (user.sessions.length >= 10) {
-            user.sessions.sort((a, b) => a.lastActive - b.lastActive);
-            user.sessions.splice(0, user.sessions.length - 9);
+        const deviceDetails =
+            parseUserAgentDetails(userAgent);
+
+        const now = new Date();
+
+        const sessionUpdate = await User.updateOne(
+            {
+                _id: user._id,
+                password: user.password,
+                status: "active",
+                isDeleted: { $ne: true },
+            },
+            {
+                $set: {
+                    lastLogin: now,
+                },
+
+                $push: {
+                    sessions: {
+                        $each: [
+                            {
+                                sessionId,
+                                deviceInfo,
+                                ipAddress,
+                                userAgent,
+                                ...deviceDetails,
+                                createdAt: now,
+                                lastActive: now,
+                            },
+                        ],
+
+                        $slice: -10,
+                    },
+                },
+            }
+        );
+
+        if (!sessionUpdate.matchedCount) {
+            return res.status(401).json({
+                success: false,
+                message:
+                    "Account credentials changed. Please try again.",
+            });
         }
 
-        user.sessions.push({
-            sessionId,
-            deviceInfo,
-            ipAddress,
-            userAgent,
-            createdAt: new Date(),
-            lastActive: new Date(),
-        });
-
-        await user.save();
+        user.lastLogin = now;
 
         const token = generateToken(user, sessionId);
 
@@ -296,7 +354,27 @@ const login = async (req, res) => {
             }
         }
 
-        res.status(200).json({
+        // Successful login should not consume a failed attempt
+        if (req.loginAttemptKey) {
+            await AuthAttempt.updateOne(
+                {
+                    _id: req.loginAttemptKey,
+                    attempts: { $gt: 0 },
+                },
+                {
+                    $inc: {
+                        attempts: -1,
+                    },
+                }
+            ).catch((error) => {
+                console.error(
+                    "Unable to release login attempt:",
+                    error.message
+                );
+            });
+        }
+
+        return res.status(200).json({
             success: true,
             message: "Login successful",
             token,
@@ -307,9 +385,15 @@ const login = async (req, res) => {
         });
 
     } catch (error) {
-        res.status(500).json({
+        console.error(
+            "Login error:",
+            error.message
+        );
+
+        return res.status(500).json({
             success: false,
-            message: error.message,
+            message:
+                "Unable to sign in. Please try again.",
         });
     }
 };
@@ -416,6 +500,231 @@ const logoutAllSessions = async (req, res) => {
     }
 };
 
+const requestPasswordReset = async (req, res) => {
+    const generic = {
+        success: true,
+
+        message:
+            "If your account exists, a secure password reset link will be sent to your registered email.",
+
+        ...req.resetAttemptInfo,
+    };
+
+    try {
+        const email = req.body.email;
+
+        const token = crypto
+            .randomBytes(32)
+            .toString("hex");
+
+        const tokenHash = crypto
+            .createHash("sha256")
+            .update(token)
+            .digest("hex");
+
+        const expiresAt = new Date(
+            Date.now() + 60 * 60 * 1000
+        );
+
+        const user = await User.findOneAndUpdate(
+            {
+                email,
+                status: "active",
+                isDeleted: { $ne: true },
+            },
+            {
+                $set: {
+                    passwordResetTokenHash: tokenHash,
+                    passwordResetExpires: expiresAt,
+                },
+            },
+            {
+                new: true,
+            }
+        ).select("email name employeeId");
+
+        if (user) {
+            const resetUrl =
+                `${FRONTEND_URL}/reset-password?token=${encodeURIComponent(token)}`;
+
+            // Do not expose email delivery errors to public clients
+            notifyPasswordReset(user.email, {
+                resetUrl,
+            }).catch((error) => {
+                console.error(
+                    "Password reset email failed:",
+                    error.message
+                );
+            });
+        }
+
+        return res.status(200).json(generic);
+
+    } catch (error) {
+        console.error(
+            "Password reset request failed:",
+            error.message
+        );
+
+        return res.status(200).json(generic);
+    }
+};
+
+const completePasswordReset = async (req, res) => {
+    try {
+        const {
+            token,
+            password,
+            confirmPassword,
+        } = req.body || {};
+
+        // Validate token format
+        if (
+            typeof token !== "string" ||
+            !/^[a-f0-9]{64}$/.test(token)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid password reset link.",
+            });
+        }
+
+        // Validate password length
+        if (
+            typeof password !== "string" ||
+            password.length < 12 ||
+            Buffer.byteLength(password, "utf8") > 72
+        ) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "Password must contain at least 12 characters and no more than 72 UTF-8 bytes.",
+            });
+        }
+
+        // Validate confirmation
+        if (password !== confirmPassword) {
+            return res.status(400).json({
+                success: false,
+                message: "Passwords do not match.",
+            });
+        }
+
+        const tokenHash = crypto
+            .createHash("sha256")
+            .update(token)
+            .digest("hex");
+
+        // Check token before expensive password hashing
+        const validUser = await User.findOne({
+            passwordResetTokenHash: tokenHash,
+
+            passwordResetExpires: {
+                $gt: new Date(),
+            },
+
+            status: "active",
+
+            isDeleted: {
+                $ne: true,
+            },
+        }).select("_id");
+
+        if (!validUser) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "Password reset link is invalid, expired or already used.",
+            });
+        }
+
+        const passwordHash = await bcrypt.hash(
+            password,
+            12
+        );
+
+        // Atomically update password and consume token
+        const user = await User.findOneAndUpdate(
+            {
+                _id: validUser._id,
+
+                passwordResetTokenHash: tokenHash,
+
+                passwordResetExpires: {
+                    $gt: new Date(),
+                },
+
+                status: "active",
+
+                isDeleted: {
+                    $ne: true,
+                },
+            },
+            {
+                $set: {
+                    password: passwordHash,
+                    sessions: [],
+                },
+
+                $unset: {
+                    passwordResetTokenHash: 1,
+                    passwordResetExpires: 1,
+                },
+            },
+            {
+                new: true,
+                runValidators: true,
+            }
+        ).select("email name employeeId");
+
+        if (!user) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "Password reset link is invalid, expired or already used.",
+            });
+        }
+
+        // Disconnect existing user socket connections
+        const io = req.app.get("io");
+
+        if (io) {
+            io.in(`user_${user._id.toString()}`)
+                .disconnectSockets(true);
+        }
+
+        // Send password change notification
+        notifyPasswordChanged(user.email, {
+            employeeName: user.name,
+            employeeId: user.employeeId,
+            email: user.email,
+        }).catch((error) => {
+            console.error(
+                "Password change notification failed:",
+                error.message
+            );
+        });
+
+        return res.status(200).json({
+            success: true,
+            message:
+                "Password updated successfully. Please sign in with your new password.",
+        });
+
+    } catch (error) {
+        console.error(
+            "Password reset completion failed:",
+            error.message
+        );
+
+        return res.status(500).json({
+            success: false,
+            message:
+                "Unable to update password. Please try again.",
+        });
+    }
+};
+
 module.exports = {
     signup,
     login,
@@ -423,4 +732,6 @@ module.exports = {
     getSessions,
     logoutSession,
     logoutAllSessions,
+    requestPasswordReset,
+    completePasswordReset,
 };
