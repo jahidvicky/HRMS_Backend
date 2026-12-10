@@ -4,6 +4,8 @@ const { createNotification, broadcastNotification } = require("./notification.co
 const Holiday = require("../models/holiday.model");
 const Leave = require("../models/leave.model");
 const moment = require("moment-timezone");
+const { notifyAttendanceCorrectionForReview } = require("../services/emailNotify");
+const { sendRequestEmailToReviewers } = require("../services/requestEmailNotifications");
 
 
 const LATE_TRIGGER = 10 * 60 + 15;   // 10:15 → late, quota consumed
@@ -246,6 +248,21 @@ const applyCorrection_handler = async (req, res) => {
             "attendance",
             { correctionId: correction._id, userId }
         );
+
+        // Notify active HR and, when assigned, the submitter's active TL.
+        void sendRequestEmailToReviewers({
+            employeeId: userId,
+            sendEmail: notifyAttendanceCorrectionForReview,
+            eventName: "Attendance correction",
+            details: {
+                correctionId: correction._id,
+                type: correction.type,
+                date: correction.date,
+                requestedPunchIn: correction.requestedPunchIn,
+                requestedPunchOut: correction.requestedPunchOut,
+                reason: correction.reason,
+            },
+        });
 
         res.status(201).json({
             success: true,

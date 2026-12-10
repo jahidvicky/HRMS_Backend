@@ -15,7 +15,7 @@ const leaveSchema = new mongoose.Schema(
 
         type: {
             type: String,
-            enum: ["casual", "sick", "earned", "unpaid"],
+            enum: ["casual", "sick", "earned", "unpaid", "short-leave"],
             required: true,
         },
 

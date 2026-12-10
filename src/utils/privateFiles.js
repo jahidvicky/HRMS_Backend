@@ -2,7 +2,7 @@ const path = require("path");
 const jwt = require("jsonwebtoken");
 
 const ROOT = path.resolve(__dirname, "../../uploads");
-const BUCKETS = new Set(["documents", "daily-reports", "tickets", "assets"]);
+const BUCKETS = new Set(["documents", "daily-reports", "tickets", "assets", "leave-documents"]);
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const makePrivateFileUrl = (userId, storedPath, bucket) => {
@@ -36,6 +36,7 @@ const servePrivateFile = async (req, res) => {
         const DailyReport = require("../models/dailyReports.model");
         const Ticket = require("../models/ticket.model");
         const EmployeeAssetRecord = require("../models/employeeAssetRecord.model");
+        const Leave = require("../models/leave.model");
         const userId = claims.sub;
         const privileged = await User.findById(userId).select("role status");
         if (!privileged || privileged.status !== "active") return res.status(401).end();
@@ -65,6 +66,22 @@ const servePrivateFile = async (req, res) => {
             const record = await EmployeeAssetRecord.findOne({ "assets.photoUrl": { $regex: `${decodedName}$` } }).select("employee");
             allowed = !!record && (record.employee.toString() === userId || isAdmin);
         }
+        if (bucket === "leave-documents") {
+            const leave = await Leave.findOne({
+                $or: [
+                    { "medicalCertificate.fileUrl": { $regex: `${escapeRegex(decodedName)}$` } },
+                    { attachment: { $regex: `${escapeRegex(decodedName)}$` } },
+                ],
+            }).select("user");
+            if (leave) {
+                allowed = leave.user.toString() === userId || isAdmin;
+                if (!allowed && privileged.role === "tl") {
+                    const owner = await User.findById(leave.user).select("reportingTo");
+                    allowed = owner?.reportingTo?.toString() === userId;
+                }
+            }
+        }
+
         if (!allowed) return res.status(403).json({ success: false, message: "File access denied" });
 
         const filePath = path.resolve(ROOT, bucket, decodedName);

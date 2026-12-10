@@ -243,6 +243,143 @@ const escapeHtml = (s = "") =>
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
 
+const safeValue = (value) => escapeHtml(value == null ? "—" : String(value));
+
+const notifyLeaveRequestForReview = async (to, {
+    employeeName,
+    employeeId,
+    leaveType,
+    fromDate,
+    toDate,
+    days,
+    duration,
+    halfDaySession,
+    reason,
+    leaveBalance,
+    attachmentName,
+    attachmentUrl,
+    noticeType = "New Leave Request",
+}) => {
+    const balanceText = leaveBalance
+        ? `${leaveBalance.available} day(s) available (${leaveBalance.used} used of ${leaveBalance.total})`
+        : "Not available";
+    const html = template(`
+        <h3 style="color:#1a237e;">${safeValue(noticeType)}</h3>
+        ${table(`
+            ${row("Employee", safeValue(employeeName))}
+            ${row("Employee ID", safeValue(employeeId))}
+            ${row("Leave Type", safeValue(leaveType))}
+            ${row("From", safeValue(fmtDate(fromDate)))}
+            ${row("To", safeValue(fmtDate(toDate)))}
+            ${row("Days", safeValue(days))}
+            ${row("Duration", safeValue(duration))}
+            ${row("Half-day session", safeValue(halfDaySession || "—"))}
+            ${row("Current balance", safeValue(balanceText))}
+            ${row("Reason", safeValue(reason))}
+            ${row("Attachment", attachmentUrl
+                ? `<a href="${safeValue(attachmentUrl)}">${safeValue(attachmentName || "View supporting document")}</a>`
+                : safeValue(attachmentName || "None"))}
+        `)}
+    `);
+    return sendMail({
+        to,
+        subject: `${safeValue(noticeType)} — ${safeValue(employeeName)} (${safeValue(employeeId)})`,
+        html,
+    });
+};
+
+const notifyLeaveWithdrawnForReview = async (to, {
+    employeeName,
+    employeeId,
+    leaveType,
+    fromDate,
+    toDate,
+    days,
+    reason,
+}) => {
+    const html = template(`
+        <h3 style="color:#c62828;">Leave Request Withdrawn</h3>
+        ${table(`
+            ${row("Employee", safeValue(employeeName))}
+            ${row("Employee ID", safeValue(employeeId))}
+            ${row("Leave Type", safeValue(leaveType))}
+            ${row("From", safeValue(fmtDate(fromDate)))}
+            ${row("To", safeValue(fmtDate(toDate)))}
+            ${row("Days", safeValue(days))}
+            ${row("Reason", safeValue(reason))}
+            ${row("Status", "Withdrawn while pending")}
+        `)}
+    `);
+    return sendMail({
+        to,
+        subject: `Leave Request Withdrawn — ${safeValue(employeeName)} (${safeValue(employeeId)})`,
+        html,
+    });
+};
+
+const notifyHelpdeskTicketForReview = async (to, {
+    employeeName,
+    employeeId,
+    ticketId,
+    title,
+    description,
+    category,
+    priority,
+    attachments = [],
+}) => {
+    const attachmentNames = attachments.length
+        ? attachments.map((name) => safeValue(name)).join(", ")
+        : "None";
+    const html = template(`
+        <h3 style="color:#1a237e;">New Helpdesk Ticket</h3>
+        ${table(`
+            ${row("Employee", safeValue(employeeName))}
+            ${row("Employee ID", safeValue(employeeId))}
+            ${row("Ticket ID", safeValue(ticketId))}
+            ${row("Title", safeValue(title))}
+            ${row("Description", safeValue(description))}
+            ${row("Category", safeValue(category))}
+            ${row("Priority", safeValue(priority))}
+            ${row("Attachments", attachmentNames)}
+        `)}
+    `);
+    return sendMail({
+        to,
+        subject: `New Helpdesk Ticket — ${safeValue(employeeName)} (${safeValue(employeeId)})`,
+        html,
+    });
+};
+
+const notifyAttendanceCorrectionForReview = async (to, {
+    employeeName,
+    employeeId,
+    correctionId,
+    type,
+    date,
+    requestedPunchIn,
+    requestedPunchOut,
+    reason,
+}) => {
+    const html = template(`
+        <h3 style="color:#1a237e;">New Attendance Correction Request</h3>
+        ${table(`
+            ${row("Employee", safeValue(employeeName))}
+            ${row("Employee ID", safeValue(employeeId))}
+            ${row("Request ID", safeValue(correctionId))}
+            ${row("Correction type", safeValue(type))}
+            ${row("Attendance date", safeValue(fmtDate(date)))}
+            ${row("Requested punch-in", safeValue(requestedPunchIn ? new Date(requestedPunchIn).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }) : "Not requested"))}
+            ${row("Requested punch-out", safeValue(requestedPunchOut ? new Date(requestedPunchOut).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }) : "Not requested"))}
+            ${row("Reason", safeValue(reason))}
+        `)}
+    `);
+    return sendMail({
+        to,
+        subject: `Attendance Correction Request — ${safeValue(employeeName)} (${safeValue(employeeId)})`,
+        html,
+    });
+};
+
 const notifyAnnouncement = async (to, { title, body, postedBy }) => {
     const html = template(`
         <h3 style="color: #1a237e;">📢 New Announcement</h3>
@@ -422,6 +559,10 @@ module.exports = {
     notifyPayrollGenerated,
     notifyPersonalPayslip,
     notifyLeaveApplied,
+    notifyLeaveRequestForReview,
+    notifyLeaveWithdrawnForReview,
+    notifyHelpdeskTicketForReview,
+    notifyAttendanceCorrectionForReview,
     notifyLeaveApproved,
     notifyLeaveRejected,
     notifyAnnouncement,

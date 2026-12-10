@@ -2,9 +2,11 @@ const express = require("express");
 const router = express.Router();
 const protect = require("../middleware/auth.middleware");
 const allowRoles = require("../middleware/role.middleware");
+const { uploadLeaveDocument } = require("../middleware/upload.middleware");
 
 const {
     applyLeave,
+    updatePendingLeave,
     getMyLeaves,
     getAllLeaves,
     approveByTL,
@@ -41,7 +43,17 @@ router.post(
     "/apply",
     protect,
     allowRoles("employee", "tl", "manager", "hr", "superadmin"),
+    uploadLeaveDocument.single("document"),
     applyLeave
+);
+
+// Owners may edit their own leave only while it is pending.
+router.put(
+    "/:id",
+    protect,
+    allowRoles("employee", "tl", "manager", "hr", "superadmin"),
+    uploadLeaveDocument.single("document"),
+    updatePendingLeave
 );
 
 // Employee views own leaves

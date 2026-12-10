@@ -4,7 +4,21 @@ const Attendance = require("../models/attendance.model");
 const { createNotification, broadcastNotification, notifyLeaveApplied: notifyLeaveAppliedSocket } = require("./notification.controller");
 const Holiday = require("../models/holiday.model");
 const { notifyLeaveApplied: notifyLeaveAppliedEmail, notifyLeaveApproved, notifyLeaveRejected } = require("../services/emailNotify");
+const { notifyLeaveReviewers, notifyLeaveUpdatedReviewers, notifyLeaveWithdrawnReviewers } = require("../services/requestEmailNotifications");
+const { makePrivateFileUrl } = require("../utils/privateFiles");
 const moment = require("moment-timezone");
+
+const secureLeaveDocument = (leave, viewerId) => {
+    const result = leave?.toObject ? leave.toObject() : { ...leave };
+    if (result.medicalCertificate?.fileUrl) {
+        result.medicalCertificate.fileUrl = makePrivateFileUrl(
+            viewerId,
+            result.medicalCertificate.fileUrl,
+            "leave-documents"
+        );
+    }
+    return result;
+};
 
 
 // ─────────────────────────────────────────────
@@ -134,7 +148,6 @@ const applyLeave = async (req, res) => {
             fromDate,
             toDate,
             reason,
-            attachment,
             duration = "full-day",
             halfDaySession = null,
         } = req.body;
@@ -260,7 +273,14 @@ const applyLeave = async (req, res) => {
             duration,
             halfDaySession: duration === "half-day" ? halfDaySession : null,
             reason,
-            attachment: attachment || "",
+            medicalCertificate: req.file
+                ? {
+                    uploaded: true,
+                    fileUrl: `/uploads/leave-documents/${req.file.filename}`,
+                    fileName: req.file.originalname,
+                    uploadedAt: new Date(),
+                }
+                : undefined,
             tlApproval: skipTL
                 ? { status: "approved", actionBy: userId, actionDate: new Date() }
                 : { status: "pending", actionBy: null, actionDate: null },
@@ -279,6 +299,19 @@ const applyLeave = async (req, res) => {
             days: totalDays,
             reason,
         }).catch(err => console.error("Leave Email Error:", err));
+
+        // Send the full request and balance snapshot to active HR and, when
+        // assigned, the employee's active reporting TL.
+        void notifyLeaveReviewers(userId, {
+            type,
+            fromDate: from,
+            toDate: to,
+            days: totalDays,
+            duration,
+            halfDaySession: duration === "half-day" ? halfDaySession : null,
+            reason,
+            medicalCertificate: leave.medicalCertificate,
+        });
 
 
         // ── Notify HR, Manager and TL ✅ ─────────────────────────────────────
@@ -306,7 +339,7 @@ const applyLeave = async (req, res) => {
         res.status(201).json({
             success: true,
             message: "Leave applied successfully",
-            leave,
+            leave: secureLeaveDocument(leave, userId),
         });
 
     } catch (error) {
@@ -326,7 +359,7 @@ const getMyLeaves = async (req, res) => {
         res.status(200).json({
             success: true,
             count: leaves.length,
-            leaves,
+            leaves: leaves.map((leave) => secureLeaveDocument(leave, req.user._id)),
         });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
@@ -364,7 +397,7 @@ const getAllLeaves = async (req, res) => {
         res.status(200).json({
             success: true,
             count: leaves.length,
-            leaves,
+            leaves: leaves.map((leave) => secureLeaveDocument(leave, req.user._id)),
         });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
@@ -642,6 +675,136 @@ const approveByHR = async (req, res) => {
     }
 };
 
+const updatePendingLeave = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const leave = await Leave.findOne({ _id: id, user: req.user._id });
+        if (!leave) return res.status(404).json({ success: false, message: "Leave not found" });
+        if (leave.status !== "pending") {
+            return res.status(409).json({ success: false, message: "Only pending leave requests can be edited" });
+        }
+
+        const {
+            type,
+            fromDate,
+            toDate,
+            reason,
+            duration = leave.duration || "full-day",
+            halfDaySession = leave.halfDaySession,
+            removeDocument,
+        } = req.body || {};
+
+        if (!type || !fromDate || !toDate || !reason) {
+            return res.status(400).json({ success: false, message: "type, fromDate, toDate and reason are required" });
+        }
+        if (!["casual", "sick", "earned", "unpaid", "short-leave"].includes(type)) {
+            return res.status(400).json({ success: false, message: "Invalid leave type" });
+        }
+        if (!["full-day", "half-day"].includes(duration)) {
+            return res.status(400).json({ success: false, message: "Invalid leave duration" });
+        }
+        if (duration === "half-day" && halfDaySession && !["first-half", "second-half"].includes(halfDaySession)) {
+            return res.status(400).json({ success: false, message: "Invalid half-day session" });
+        }
+
+        const fromMoment = moment.tz(fromDate, "YYYY-MM-DD", "Asia/Kolkata").startOf("day");
+        const toMoment = moment.tz(toDate, "YYYY-MM-DD", "Asia/Kolkata").endOf("day");
+        if (!fromMoment.isValid() || !toMoment.isValid() || fromMoment.isAfter(toMoment)) {
+            return res.status(400).json({ success: false, message: "Enter a valid date range" });
+        }
+        const from = fromMoment.toDate();
+        const to = toMoment.toDate();
+        const minAllowedDate = moment.tz("Asia/Kolkata").startOf("day").subtract(10, "days");
+        if (fromMoment.isBefore(minAllowedDate)) {
+            return res.status(400).json({ success: false, message: "You can only apply for leave up to 10 days in the past" });
+        }
+
+        let totalDays = await countWorkingDays(from, to);
+        if (totalDays === 0) {
+            return res.status(400).json({ success: false, message: "No working days in selected range" });
+        }
+        if (duration === "half-day") {
+            if (fromMoment.format("YYYY-MM-DD") !== toMoment.format("YYYY-MM-DD")) {
+                return res.status(400).json({ success: false, message: "Half-day leave must be for a single day" });
+            }
+            totalDays = 0.5;
+        }
+
+        const overlap = await Leave.findOne({
+            _id: { $ne: leave._id },
+            user: req.user._id,
+            status: { $in: ["pending", "approved"] },
+            fromDate: { $lte: to },
+            toDate: { $gte: from },
+        }).select("_id");
+        if (overlap) return res.status(400).json({ success: false, message: "Another leave already exists in this date range" });
+
+        const updates = {
+            type,
+            fromDate: from,
+            toDate: to,
+            totalDays,
+            duration,
+            halfDaySession: duration === "half-day" ? (halfDaySession || null) : null,
+            reason: String(reason).trim(),
+        };
+        const submitter = await User.findById(req.user._id).select("role designation").lean();
+        const skipTL = submitter?.role === "tl" || [
+            "Business Development Manager",
+            "Business Development Executive",
+        ].includes(submitter?.designation);
+        updates.skipTLApproval = skipTL;
+        updates.tlApproval = {
+            status: skipTL ? "approved" : "pending",
+            actionBy: skipTL ? req.user._id : null,
+            actionDate: skipTL ? new Date() : null,
+        };
+        updates.managerApproval = { status: "pending", actionBy: null, actionDate: null };
+        updates.hrApproval = { status: "pending", actionBy: null, actionDate: null };
+        updates.approvedBy = null;
+        updates.approvedAt = null;
+        updates.rejectedBy = null;
+        updates.rejectedAt = null;
+        updates.rejectReason = "";
+        if (req.file) {
+            updates.medicalCertificate = {
+                uploaded: true,
+                fileUrl: `/uploads/leave-documents/${req.file.filename}`,
+                fileName: req.file.originalname,
+                uploadedAt: new Date(),
+            };
+        } else if (removeDocument === "true") {
+            updates.medicalCertificate = {
+                uploaded: false,
+                fileUrl: "",
+                fileName: "",
+                uploadedAt: null,
+            };
+        }
+
+        // The status predicate closes the race with an approver acting while
+        // this edit is being submitted.
+        const updatedLeave = await Leave.findOneAndUpdate(
+            { _id: leave._id, user: req.user._id, status: "pending" },
+            { $set: updates },
+            { new: true, runValidators: true }
+        );
+        if (!updatedLeave) {
+            return res.status(409).json({ success: false, message: "This leave is no longer pending and cannot be edited" });
+        }
+
+        void notifyLeaveUpdatedReviewers(req.user._id, updatedLeave);
+        return res.status(200).json({
+            success: true,
+            message: "Pending leave updated successfully",
+            leave: secureLeaveDocument(updatedLeave, req.user._id),
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+
 // ─────────────────────────────────────────────
 //  CANCEL LEAVE (Employee — pending only)
 //  ✅ FIX: Clear message if leave is approved
@@ -650,39 +813,31 @@ const approveByHR = async (req, res) => {
 const cancelLeave = async (req, res) => {
     try {
         const { id } = req.params;
-
-        const leave = await Leave.findById(id);
+        const leave = await Leave.findOneAndUpdate(
+            { _id: id, user: req.user._id, status: "pending" },
+            { $set: { status: "cancelled" } },
+            { new: true }
+        );
         if (!leave) {
-            return res.status(404).json({ success: false, message: "Leave not found" });
-        }
-
-        // Only the owner can cancel
-        if (leave.user.toString() !== req.user._id.toString()) {
-            return res.status(403).json({ success: false, message: "Not allowed" });
-        }
-
-        // ✅ FIX: Clear separate message for approved vs non-pending
-        if (leave.status === "approved") {
-            return res.status(400).json({
+            const existing = await Leave.findById(id).select("user status");
+            if (!existing) return res.status(404).json({ success: false, message: "Leave not found" });
+            if (existing.user.toString() !== req.user._id.toString()) {
+                return res.status(403).json({ success: false, message: "Not allowed" });
+            }
+            return res.status(409).json({
                 success: false,
-                message: "Approved leave cannot be self-cancelled. Please contact HR to revoke.",
+                message: existing.status === "approved"
+                    ? "Approved leave cannot be withdrawn. Please contact HR."
+                    : "Only pending leaves can be withdrawn",
             });
         }
 
-        if (leave.status !== "pending") {
-            return res.status(400).json({
-                success: false,
-                message: "Only pending leaves can be cancelled",
-            });
-        }
-
-        leave.status = "cancelled";
-        await leave.save();
+        void notifyLeaveWithdrawnReviewers(req.user._id, leave);
 
         res.status(200).json({
             success: true,
-            message: "Leave cancelled successfully",
-            leave,
+            message: "Leave withdrawn successfully",
+            leave: secureLeaveDocument(leave, req.user._id),
         });
 
     } catch (error) {
@@ -975,6 +1130,7 @@ const getProbationStatus = async (req, res) => {
 
 module.exports = {
     applyLeave,
+    updatePendingLeave,
     getMyLeaves,
     getAllLeaves,
     approveByTL,

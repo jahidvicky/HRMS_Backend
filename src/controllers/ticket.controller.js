@@ -2,6 +2,8 @@ const Ticket = require("../models/ticket.model");
 const User = require("../models/user.model");
 const { createNotification, broadcastNotification } = require("./notification.controller");
 const { makePrivateFileUrl } = require("../utils/privateFiles");
+const { notifyHelpdeskTicketForReview } = require("../services/emailNotify");
+const { sendRequestEmailToReviewers } = require("../services/requestEmailNotifications");
 
 const secureTicket = (ticket, userId) => {
     const result = ticket?.toObject ? ticket.toObject() : { ...ticket };
@@ -56,6 +58,21 @@ const createTicket = async (req, res) => {
         } catch (notifErr) {
             console.error("createTicket notification error:", notifErr.message);
         }
+
+        // Notify active HR and the submitter's active assigned TL by email.
+        void sendRequestEmailToReviewers({
+            employeeId: req.user._id,
+            sendEmail: notifyHelpdeskTicketForReview,
+            eventName: "Helpdesk ticket",
+            details: {
+                ticketId: populated.ticketId || ticket.ticketId,
+                title: populated.title,
+                description: populated.description,
+                category: populated.category,
+                priority: populated.priority,
+                attachments: (populated.attachments || []).map((attachment) => attachment.originalName),
+            },
+        });
 
         res.status(201).json({
             success: true,

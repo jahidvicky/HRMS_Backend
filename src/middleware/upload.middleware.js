@@ -49,6 +49,7 @@ const uploadDailyReport = createUpload("uploads/daily-reports/");
 const uploadTicket = createUpload("uploads/tickets/");
 const uploadAssetsImage = createUpload("uploads/assets/");
 const uploadDocuments = createUpload("uploads/documents/");
+const uploadLeaveDocument = createUpload("uploads/leave-documents/");
 
 module.exports = {
     uploadAvatar,
@@ -56,4 +57,5 @@ module.exports = {
     uploadTicket,
     uploadAssetsImage,
     uploadDocuments,
+    uploadLeaveDocument,
 };
