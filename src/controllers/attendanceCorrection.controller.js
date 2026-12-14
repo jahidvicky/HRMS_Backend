@@ -83,7 +83,9 @@ const applyCorrection = async (correction, hrUserId) => {
         attendance.overtime = evalResult.overtime;
         attendance.isShortLeave = evalResult.isShortLeave;
         attendance.eightHourPassUsed = evalResult.eightHourPassUsed;
-        attendance.halfDayReason = evalResult.halfDayReason || attendance.halfDayReason;
+        // Replacing the punch must also replace derived state. Clear a stale
+        // half-day reason when the corrected time now evaluates as a full day.
+        attendance.halfDayReason = evalResult.halfDayReason || "";
 
         if (evalResult.mpoFlag) {
             attendance.mpoFlag = true;
@@ -361,6 +363,19 @@ const reviewCorrection = async (req, res) => {
             correction.attendanceRef = attendance._id;
 
             await correction.save();
+
+            // Keep an already-open HR attendance overview in sync with the
+            // newly evaluated punch and status.
+            io?.to("hr_room").emit("attendance:corrected", {
+                userId: correction.user,
+                attendanceId: attendance._id,
+                date: attendance.dateString,
+                punchIn: attendance.punchIn,
+                punchOut: attendance.punchOut,
+                status: attendance.status,
+                isHalfDay: attendance.isHalfDay,
+                isLate: attendance.isLate,
+            });
 
             // Notify employee: approved
             await createNotification(
