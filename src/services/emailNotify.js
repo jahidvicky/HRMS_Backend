@@ -173,15 +173,17 @@ const notifyPayrollGenerated = async (to, { month, year, generated, totalNet }) 
 };
 
 // ─── PAYSLIP ──────────────────────────────────────────────────
-const notifyPersonalPayslip = async (to, { employeeName, month, year, netSalary, payslipUrl }) => {
+const notifyPersonalPayslip = async (to, { employeeName, month, year, netSalary, payslipUrl, pdfPassword }) => {
     const html = template(`
         <h3 style="color: #1a237e;">💵 Salary Credited</h3>
                <p>Hi <strong>${toTitleCase(employeeName)}</strong>, your salary has been processed.</p>
         ${table(`
             ${row("Month", `${MONTHS[month - 1]} ${year}`)}
             ${row("Net Salary", `₹${(netSalary || 0).toLocaleString("en-IN")}`)}
+            ${pdfPassword ? row("Payslip PDF password", `<strong>${escapeHtml(pdfPassword)}</strong>`) : ""}
             ${row("Date", fmtDate(new Date()))}
         `)}
+        ${pdfPassword ? `<p>Use this unique password when downloading this month's payslip in HRMS. Keep it private.</p>` : ""}
         ${payslipUrl ? `<a href="${payslipUrl}" style="display:inline-block;margin-top:16px;background:#1a237e;color:white;padding:10px 24px;border-radius:6px;text-decoration:none;">View Payslip</a>` : ""}
     `);
     return await sendMail({ to, subject: `Salary Credited — ${MONTHS[month - 1]} ${year}`, html });
@@ -553,6 +555,15 @@ const notifyPasswordReset = async (to, { resetUrl }) => {
     return sendMail({ to, subject: "HRMS password setup link", html });
 };
 
+const notifyAccountPasswordChangeOtp = async (to, { employeeName, employeeId, otp }) => {
+    const html = template(`
+        <h3 style="color:#1a237e;">Verify your password change</h3>
+        <p>Hi <strong>${escapeHtml(toTitleCase(employeeName))}</strong>, use this code to confirm your HRMS password change.</p>
+        ${table(`${row("Employee ID", escapeHtml(String(employeeId || "").toUpperCase()))}${row("Verification code", `<span style="font-size:24px;letter-spacing:5px;">${escapeHtml(otp)}</span>`)}`)}
+        <p>This code expires in 10 minutes and can only be used once. If you did not request this change, ignore this email and contact HR.</p>
+    `);
+    return sendMail({ to, subject: "Verify your HRMS password change", html });
+};
 
 module.exports = {
     notifyWelcome,
@@ -571,4 +582,5 @@ module.exports = {
     notifyShiftChanged,
     notifyPasswordChanged,
     notifyPasswordReset,
+    notifyAccountPasswordChangeOtp,
 };

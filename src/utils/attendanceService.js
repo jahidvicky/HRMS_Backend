@@ -73,9 +73,20 @@ const getAttendanceGrid = async (userId, startDate, endDate) => {
 
     while (curr.isSameOrBefore(end)) {
         const dateStr = curr.format("YYYY-MM-DD");
-        const att = attMap.get(dateStr);
-        const holiday = holidayMap.get(dateStr);
         const leave = leaveMap.get(dateStr);
+        const isHalfDayLeave = leave?.duration === "half-day" || Number(leave?.totalDays) === 0.5;
+        const archivedHalfDayAttendance = isHalfDayLeave
+            ? (leave.overwrittenAttendances || []).find((record) => {
+                const recordDate = record.dateString
+                    ? moment(record.dateString).tz("Asia/Kolkata").format("YYYY-MM-DD")
+                    : record.date
+                        ? moment(record.date).tz("Asia/Kolkata").format("YYYY-MM-DD")
+                        : null;
+                return recordDate === dateStr;
+            })
+            : null;
+        const att = attMap.get(dateStr) || archivedHalfDayAttendance;
+        const holiday = holidayMap.get(dateStr);
         const isWeekend = curr.day() === 0 || curr.day() === 6;
         const isFuture = curr.isAfter(today);
 
@@ -97,6 +108,9 @@ const getAttendanceGrid = async (userId, startDate, endDate) => {
         } else if (isPreSystem) {
             status = "pre_system";
             displayStatus = "No Record (Pre-System)";
+        } else if (isHalfDayLeave) {
+            status = "half-day";
+            displayStatus = "Half-day Leave";
         } else if (leave) {
             status = "leave";
             displayStatus = "Leave";
@@ -129,7 +143,8 @@ const getAttendanceGrid = async (userId, startDate, endDate) => {
             workHours: att?.workHours || 0,
             isLate: att?.isLate || false,
             lateMinutes: att?.lateMinutes || 0,
-            isHalfDay: att?.isHalfDay || false,
+            isHalfDay: att?.isHalfDay || isHalfDayLeave,
+            isHalfDayLeave,
             isShortLeave: att?.isShortLeave || false,
             eightHourPassUsed: att?.eightHourPassUsed || false,
             mpoFlag: att?.mpoFlag || false,
@@ -137,7 +152,9 @@ const getAttendanceGrid = async (userId, startDate, endDate) => {
             mpoDetectedAt: att?.mpoDetectedAt || null,
             halfDayReason: att?.halfDayReason || "",
             holidayName: holiday?.name,
-            leaveType: leave?.leaveType
+            leaveType: leave?.type,
+            leaveDuration: leave?.duration || "full-day",
+            halfDaySession: leave?.halfDaySession || null
         });
 
         curr.add(1, "day");

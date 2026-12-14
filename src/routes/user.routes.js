@@ -16,7 +16,8 @@ const {
     updateUser,
     deleteUser,
     updateMyProfile,
-    changeMyPassword,
+    requestMyPasswordChange,
+    verifyMyPasswordChange,
     uploadAvatar,
     updateUserStatus,
     getGovernmentId,
@@ -51,7 +52,15 @@ const {
 // ─── Me routes (must be before /:id to avoid "me" being treated as an id) ────
 router.post("/me/avatar", protect, uploadAvatarMiddleware.single("avatar"), uploadAvatar);
 router.put("/me/profile", protect, updateMyProfile);
-router.put("/me/password", protect, changeMyPassword);
+const passwordChangeLimiter = require("express-rate-limit")({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: "Too many password-change verification attempts. Try again later." },
+});
+router.put("/me/password", protect, passwordChangeLimiter, requestMyPasswordChange);
+router.post("/me/password/verify", protect, passwordChangeLimiter, verifyMyPasswordChange);
 router.get("/me/government-id", protect, getGovernmentId);
 router.put("/me/government-id", protect, updateGovernmentId);
 router.get("/me/bank-details", protect, getBankDetails);

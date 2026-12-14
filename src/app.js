@@ -32,6 +32,7 @@ const reportRoutes = require("./routes/report.routes");
 const AssetsRoutes = require("./routes/assetRoutes");
 const PolicyRoutes = require("./routes/policy.routes");
 const deviceApprovalRoutes = require("./routes/deviceApproval.route");
+const departmentQuizRoutes = require("./routes/departmentQuiz.routes");
 const isProd = process.env.NODE_ENV === "production";
 
 //python advance sales
@@ -220,5 +221,6 @@ app.use("/api/activity-monitor", activityMonitorRoutes);
 app.use("/api/intelligence", salesIntelligenceRoutes);
 app.use("/api/intelligence/follow-ups", followUpRoutes);
 app.use("/api/device-approvals", deviceApprovalRoutes);
+app.use("/api/department-quest", departmentQuizRoutes);
 
 module.exports = { app, server };

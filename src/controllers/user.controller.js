@@ -1,7 +1,14 @@
 const User = require("../models/user.model");
 const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
 const { validateBankDetails } = require("../utils/validators/bankDetails.validator");
-const { notifyWelcome, notifyShiftChanged, notifyPasswordChanged } = require("../services/emailNotify");
+const {
+    notifyWelcome,
+    notifyShiftChanged,
+    notifyPasswordChanged,
+    notifyAccountPasswordChangeOtp,
+} = require("../services/emailNotify");
 const { makePrivateFileUrl } = require("../utils/privateFiles");
 const { canChangeRole } = require("../utils/securityRules");
 
@@ -644,7 +651,7 @@ const updateMyProfile = async (req, res) => {
             req.user._id,
             updates,
             { new: true, runValidators: true }
-        ).select("-password");
+        ).select("-password -salary");
 
         res.status(200).json({ success: true, message: "Profile updated", user });
 
@@ -657,7 +664,12 @@ const updateMyProfile = async (req, res) => {
 // ─────────────────────────────────────────────
 //  CHANGE MY PASSWORD
 // ─────────────────────────────────────────────
-const changeMyPassword = async (req, res) => {
+const hashPasswordChangeOtp = (userId, otp) => crypto
+    .createHmac("sha256", process.env.JWT_SECRET)
+    .update(`${userId}:${otp}`)
+    .digest("hex");
+
+const requestMyPasswordChange = async (req, res) => {
     try {
         const { currentPassword, newPassword } = req.body;
 
@@ -687,6 +699,7 @@ const changeMyPassword = async (req, res) => {
         }
 
         const user = await User.findById(req.user._id).select("+password");
+        if (!user) return res.status(404).json({ success: false, message: "User not found" });
 
         const isMatch = await bcrypt.compare(currentPassword, user.password);
         if (!isMatch) {
@@ -702,57 +715,90 @@ const changeMyPassword = async (req, res) => {
             });
         }
 
-        const passwordHash = await bcrypt.hash(
-            newPassword,
-            12
-        );
+        const otp = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
+        const pendingPasswordHash = await bcrypt.hash(newPassword, 12);
+        user.passwordChangeOtpHash = hashPasswordChangeOtp(user._id, otp);
+        user.passwordChangeOtpExpires = new Date(Date.now() + 10 * 60 * 1000);
+        user.passwordChangeOtpAttempts = 0;
+        user.pendingPasswordHash = pendingPasswordHash;
+        await user.save();
 
-        const updateResult = await User.updateOne(
-            {
-                _id: user._id,
-                password: user.password,
-                status: "active",
-                isDeleted: { $ne: true },
-                "sessions.sessionId": req.sessionId,
-            },
-            {
-                $set: {
-                    password: passwordHash,
-                },
-
-                $unset: {
-                    passwordResetTokenHash: 1,
-                    passwordResetExpires: 1,
-                },
-
-                $pull: {
-                    sessions: {
-                        sessionId: {
-                            $ne: req.sessionId,
-                        },
-                    },
-                },
-            }
-        );
-
-        if (!updateResult.matchedCount) {
-            return res.status(409).json({
-                success: false,
-                message:
-                    "Account credentials changed. Please sign in again.",
-            });
+        try {
+            await notifyAccountPasswordChangeOtp(user.email, { employeeName: user.name, employeeId: user.employeeId, otp });
+        } catch (emailError) {
+            await User.updateOne({ _id: user._id }, { $unset: {
+                passwordChangeOtpHash: 1,
+                passwordChangeOtpExpires: 1,
+                pendingPasswordHash: 1,
+            } });
+            console.error("Password-change OTP email failed:", emailError.message);
+            return res.status(503).json({ success: false, message: "Could not send the verification code. Your password has not been changed; please try again." });
         }
-        // Fire-and-forget: an email failure must not fail the password change
-        notifyPasswordChanged(user.email, {
-            employeeName: user.name,
-            employeeId: user.employeeId,
-            email: user.email,
-        }).catch(err => console.error("Password change email error:", err));
 
-        res.status(200).json({ success: true, message: "Password changed successfully" });
+        return res.status(200).json({ success: true, message: "A verification code was sent to your registered email. It expires in 10 minutes." });
 
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+const verifyMyPasswordChange = async (req, res) => {
+    try {
+        const otp = String(req.body?.otp || "");
+        if (!/^\d{6}$/.test(otp)) return res.status(400).json({ success: false, message: "Enter the 6-digit verification code." });
+
+        const user = await User.findById(req.user._id).select("+passwordChangeOtpHash +passwordChangeOtpExpires +passwordChangeOtpAttempts +pendingPasswordHash +tokenVersion");
+        if (!user?.pendingPasswordHash || !user.passwordChangeOtpHash || !user.passwordChangeOtpExpires || user.passwordChangeOtpExpires <= new Date()) {
+            return res.status(410).json({ success: false, message: "The verification code expired. Request a new code." });
+        }
+        if ((user.passwordChangeOtpAttempts || 0) >= 5) return res.status(429).json({ success: false, message: "Too many incorrect codes. Request a new code." });
+
+        const candidateHash = hashPasswordChangeOtp(user._id, otp);
+        if (candidateHash.length !== user.passwordChangeOtpHash.length || !crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(user.passwordChangeOtpHash))) {
+            const attempt = await User.findOneAndUpdate(
+                { _id: user._id, passwordChangeOtpHash: user.passwordChangeOtpHash, passwordChangeOtpExpires: { $gt: new Date() }, passwordChangeOtpAttempts: { $lt: 5 } },
+                { $inc: { passwordChangeOtpAttempts: 1 } },
+                { new: true }
+            ).select("+passwordChangeOtpAttempts");
+            if (!attempt) return res.status(409).json({ success: false, message: "The code expired or is no longer valid. Request a new code." });
+            return res.status(attempt.passwordChangeOtpAttempts >= 5 ? 429 : 400).json({ success: false, message: attempt.passwordChangeOtpAttempts >= 5 ? "Too many incorrect codes. Request a new code." : "Incorrect verification code." });
+        }
+
+        const newVersion = (user.tokenVersion || 0) + 1;
+        const updated = await User.findOneAndUpdate(
+            {
+                _id: user._id,
+                passwordChangeOtpHash: candidateHash,
+                passwordChangeOtpExpires: { $gt: new Date() },
+                passwordChangeOtpAttempts: { $lt: 5 },
+            },
+            {
+                $set: { password: user.pendingPasswordHash, passwordChangedAt: new Date() },
+                $inc: { tokenVersion: 1 },
+                $unset: {
+                    passwordChangeOtpHash: 1,
+                    passwordChangeOtpExpires: 1,
+                    passwordChangeOtpAttempts: 1,
+                    pendingPasswordHash: 1,
+                    passwordResetTokenHash: 1,
+                    passwordResetExpires: 1,
+                },
+            },
+            { new: true }
+        );
+        if (!updated) return res.status(409).json({ success: false, message: "The code is no longer valid. Request a new code." });
+
+        notifyPasswordChanged(user.email, { employeeName: user.name, employeeId: user.employeeId, email: user.email })
+            .catch((emailError) => console.error("Password change confirmation email failed:", emailError.message));
+
+        const token = jwt.sign(
+            { id: user._id, role: user.role, tokenVersion: newVersion, iat: Math.ceil(Date.now() / 1000) },
+            process.env.JWT_SECRET,
+            { expiresIn: "15d", algorithm: "HS256" }
+        );
+        return res.status(200).json({ success: true, message: "Password changed successfully.", token });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: "Unable to verify the password-change code." });
     }
 };
 
@@ -772,7 +818,7 @@ const uploadAvatar = async (req, res) => {
             req.user._id,
             { avatar: avatarUrl },
             { new: true }
-        ).select("-password");
+        ).select("-password -salary");
 
         res.status(200).json({ success: true, avatarUrl, user });
 
@@ -1501,7 +1547,8 @@ module.exports = {
     updateUser,
     deleteUser,
     updateMyProfile,
-    changeMyPassword,
+    requestMyPasswordChange,
+    verifyMyPasswordChange,
     uploadAvatar,
     updateUserStatus,
     getGovernmentId,

@@ -18,6 +18,17 @@ const startServer = async () => {
         await mongoose.connect(process.env.MONGO_URI);
         console.log("DB Connected");
 
+        const sessionCleanup = await mongoose.connection.collection("users").updateMany(
+            { sessions: { $exists: true } },
+            [
+                { $unset: "sessions" },
+                { $set: { tokenVersion: { $ifNull: ["$tokenVersion", 0] } } },
+            ]
+        );
+        if (sessionCleanup.modifiedCount) {
+            console.log(`Removed active-session records from ${sessionCleanup.modifiedCount} user records`);
+        }
+
         try {
             const MAX_LOCK_AGE = 30 * 60 * 1000;
             const staleThreshold = new Date(Date.now() - MAX_LOCK_AGE);

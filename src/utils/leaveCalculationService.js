@@ -1,6 +1,11 @@
 const moment = require("moment-timezone");
 const attendanceService = require("./attendanceService");
 
+const isNonWorkingDate = (day) => {
+    const weekday = moment.tz(day.dateString, "YYYY-MM-DD", "Asia/Kolkata").day();
+    return weekday === 0 || weekday === 6 || !!day.holidayName;
+};
+
 /**
  * Calculates leave deductions considering the sandwich policy.
  * 
@@ -21,33 +26,37 @@ const calculateDeductibleLeaves = async (userId, startDate, endDate) => {
     const isSandwichEnabled = process.env.SANDWICH_POLICY_ENABLED === "true";
 
     if (!isSandwichEnabled) {
-        // Just return standard leave count
-        return grid.filter(day => day.status === "leave").length;
+        return grid.filter(day => day.status === "leave" && !isNonWorkingDate(day)).length;
     }
 
     let deductibleCount = 0;
-    const processedGrid = grid.map(day => ({ ...day, isDeducted: false }));
+    const processedGrid = grid.map(day => {
+        const policyStatus = day.status === "leave" && isNonWorkingDate(day)
+            ? (day.holidayName ? "holiday" : "weekend")
+            : day.status;
+        return { ...day, policyStatus, isDeducted: false };
+    });
 
     for (let i = 0; i < processedGrid.length; i++) {
         const current = processedGrid[i];
 
         // 1. Direct Leave is always deducted
-        if (current.status === "leave") {
+        if (current.policyStatus === "leave") {
             current.isDeducted = true;
             deductibleCount++;
             continue;
         }
 
         // 2. Check for Sandwich (Weekend or Holiday)
-        if (current.status === "weekend" || current.status === "holiday") {
+        if (current.policyStatus === "weekend" || current.policyStatus === "holiday") {
             // Check backwards for nearest non-sandwich day
             let prevLeave = false;
             for (let j = i - 1; j >= 0; j--) {
-                if (processedGrid[j].status === "leave") {
+                if (processedGrid[j].policyStatus === "leave") {
                     prevLeave = true;
                     break;
                 }
-                if (processedGrid[j].status !== "weekend" && processedGrid[j].status !== "holiday") {
+                if (processedGrid[j].policyStatus !== "weekend" && processedGrid[j].policyStatus !== "holiday") {
                     break;
                 }
             }
@@ -55,11 +64,11 @@ const calculateDeductibleLeaves = async (userId, startDate, endDate) => {
             // Check forwards for nearest non-sandwich day
             let nextLeave = false;
             for (let k = i + 1; k < processedGrid.length; k++) {
-                if (processedGrid[k].status === "leave") {
+                if (processedGrid[k].policyStatus === "leave") {
                     nextLeave = true;
                     break;
                 }
-                if (processedGrid[k].status !== "weekend" && processedGrid[k].status !== "holiday") {
+                if (processedGrid[k].policyStatus !== "weekend" && processedGrid[k].policyStatus !== "holiday") {
                     break;
                 }
             }
@@ -75,7 +84,7 @@ const calculateDeductibleLeaves = async (userId, startDate, endDate) => {
         totalDeductedDays: deductibleCount,
         breakdown: processedGrid.map(d => ({
             date: d.dateString,
-            status: d.status,
+            status: d.policyStatus,
             isDeductedAsLeave: d.isDeducted
         }))
     };
@@ -100,11 +109,24 @@ const calculatePayrollDays = async (userId, month, year) => {
     const sandwichData = await calculateDeductibleLeaves(userId, startOfMonth, endOfMonth);
 
     const stats = attendanceService.calculateStats(grid);
+    const todayStr = moment().tz("Asia/Kolkata").format("YYYY-MM-DD");
+    const eligibleDays = grid.filter((day) => day.dateString <= todayStr &&
+        !["not_joined", "inactive", "pre_system"].includes(day.status));
+    // AttendanceGrid gives approved half-day leave a `half-day` status. Keep
+    // that separate from half-day attendance so leave is not charged twice.
+    const actualLeaveDays = eligibleDays.filter((day) => day.status === "leave" && !isNonWorkingDate(day)).length;
+    const halfDayAttendanceDays = eligibleDays.filter((day) =>
+        day.isHalfDay && !day.isHalfDayLeave && !day.eightHourPassUsed && !day.isShortLeave &&
+        ["present", "late", "half-day", "short-leave"].includes(day.status)
+    ).length;
+    const exemptHalfDays = eligibleDays.filter((day) =>
+        day.isHalfDay && !day.isHalfDayLeave && (day.eightHourPassUsed || day.isShortLeave)
+    ).length;
+    const halfDayLeaveDays = eligibleDays.filter((day) =>
+        day.status === "half-day" && day.isHalfDayLeave && !isNonWorkingDate(day)
+    ).length * 0.5;
 
     // Total days in month (excluding not_joined and future)
-    const todayStr = moment().tz("Asia/Kolkata").format("YYYY-MM-DD");
-    const activeDays = grid.filter(d => d.dateString <= todayStr && d.status !== "not_joined" && d.status !== "inactive");
-
     // LOP Days = Absent Days + (Sandwich Days that are not covered by leave balance)
     // For simplicity in this requirement, we return the sandwich-adjusted leave count
     // and the raw absent count. The payroll logic will combine them.
@@ -112,10 +134,13 @@ const calculatePayrollDays = async (userId, month, year) => {
     return {
         workedDays: stats.workedDays,
         absentDays: stats.absent,
-        halfDays: stats.halfDay,
+        halfDays: Math.max(0, stats.halfDay - exemptHalfDays),
         leaveDaysWithSandwich: sandwichData.totalDeductedDays,
-        actualLeaveDays: stats.leave,
-        sandwichDaysAdded: sandwichData.totalDeductedDays - stats.leave,
+        actualLeaveDays,
+        totalApprovedLeaveDays: actualLeaveDays + halfDayLeaveDays,
+        halfDayAttendanceDays,
+        halfDayLeaveDays,
+        sandwichDaysAdded: Math.max(0, sandwichData.totalDeductedDays - actualLeaveDays),
         workingDays: stats.workingDays,
         attendancePercentage: stats.attendancePercentage,
         sandwichBreakdown: sandwichData.breakdown

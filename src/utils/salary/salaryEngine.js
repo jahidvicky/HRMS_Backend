@@ -75,7 +75,7 @@ function getPT(stateCode, grossSalary, month) {
  * - 'earned': Calculation till 'today'. Pro-rates gross earnings to days passed.
  * - 'projected': Month-end projection. Assumes 'present' for remaining days but includes LOPs already incurred.
  */
-const calculateSalary = async (userId, month, year, mode = "final") => {
+const calculateSalary = async (userId, month, year, mode = "final", payrollAdjustments = {}) => {
     const user = await User.findById(userId);
     if (!user) return null;
 
@@ -158,21 +158,31 @@ const calculateSalary = async (userId, month, year, mode = "final") => {
     });
 
     let totalUnpaidLeaveDays = 0;
+    let totalPaidLeaveDays = 0;
     leaves.forEach(l => {
-        let workingDaysInMonth = 0;
+        let leaveUnitsInMonth = 0;
         const fromMoment = moment(l.fromDate).tz("Asia/Kolkata").startOf("day");
         const toMoment = moment(l.toDate).tz("Asia/Kolkata").startOf("day");
         const cursor = fromMoment.clone();
         while (cursor.isSameOrBefore(toMoment, "day")) {
             const dayMs = cursor.clone().startOf("day").valueOf();
             if (dayMs >= effectiveStartMs && dayMs <= evaluationEndMs && !isWeekend(cursor) && !holidaySet.has(dayMs)) {
-                workingDaysInMonth++;
+                leaveUnitsInMonth += (l.duration === "half-day" || Number(l.totalDays) === 0.5) ? 0.5 : 1;
             }
             cursor.add(1, "day");
         }
         // Pro-rate unpaid days if leave spans months
-        const ratio = l.totalDays > 0 ? (l.unpaidDays || 0) / l.totalDays : 0;
-        totalUnpaidLeaveDays += workingDaysInMonth * ratio;
+        const ratio = l.totalDays > 0 ? Math.min(1, leaveUnitsInMonth / l.totalDays) : 0;
+        let paidDays = Number(l.paidDays) || 0;
+        let unpaidDays = Number(l.unpaidDays) || 0;
+        // Older approved leave records may not have the paid/unpaid snapshot.
+        // Treat explicit unpaid leave as unpaid; other legacy leave as paid.
+        if (paidDays + unpaidDays === 0 && Number(l.totalDays) > 0) {
+            if (l.type === "unpaid") unpaidDays = Number(l.totalDays);
+            else paidDays = Number(l.totalDays);
+        }
+        totalPaidLeaveDays += paidDays * ratio;
+        totalUnpaidLeaveDays += unpaidDays * ratio;
     });
 
     // ── 5. ATTENDANCE & SANDWICH ─────────────────────────────────────
@@ -185,21 +195,38 @@ const calculateSalary = async (userId, month, year, mode = "final") => {
 
     const availableBalance = (user.leaveBalance?.casual?.total || 0) - (user.leaveBalance?.casual?.used || 0) +
         (user.leaveBalance?.sick?.total || 0) - (user.leaveBalance?.sick?.used || 0) +
-        (user.leaveBalance?.earned?.total || 0) - (user.leaveBalance?.earned?.used || 0);
+        (user.leaveBalance?.earned?.total || 0) - (user.leaveBalance?.earned?.used || 0) +
+        (Number(payrollAdjustments.passedLeaveDays) || 0);
 
     const unpaidSandwichDays = Math.max(0, sandwichDaysAdded - Math.max(0, availableBalance));
 
     // ── 6. LOP CALCULATION ───────────────────────────────────────────
     const halfDays = payrollData?.halfDays || 0;
+    const halfDayAttendanceDays = payrollData?.halfDayAttendanceDays || 0;
     const presentDaysRaw = payrollData?.workedDays || 0;
-    const paidLeaveDaysRaw = payrollData?.actualLeaveDays || 0;
     const absentDaysReported = payrollData?.absentDays || 0;
 
-    const accountedDays = presentDaysRaw + halfDays + paidLeaveDaysRaw;
+    // workedDays already includes attended half days and approved half-day
+    // leave. Adding halfDays again was double counting those dates.
+    const accountedDays = presentDaysRaw + actualLeaveDays;
     const unaccountedDays = Math.max(0, totalWorkingDaysPassedForLOP - accountedDays);
     const absentDays = Math.max(absentDaysReported, unaccountedDays);
 
-    const lopDays = Math.max(0, absentDays + totalUnpaidLeaveDays + unpaidSandwichDays + (halfDays * 0.5));
+    const halfDayLopDays = halfDayAttendanceDays * 0.5;
+    const passableUnpaidDays = absentDays + totalUnpaidLeaveDays + halfDayLopDays;
+    const passedLeaveDays = Math.min(
+        passableUnpaidDays,
+        Math.max(0, Number(payrollAdjustments.passedLeaveDays) || 0)
+    );
+    let passDaysRemaining = passedLeaveDays;
+    const passedUnpaidLeaveDays = Math.min(totalUnpaidLeaveDays, passDaysRemaining);
+    passDaysRemaining -= passedUnpaidLeaveDays;
+    const passedAbsentDays = Math.min(absentDays, passDaysRemaining);
+    passDaysRemaining -= passedAbsentDays;
+    const passedHalfDayDays = Math.min(halfDayLopDays, passDaysRemaining);
+    const effectiveUnpaidLeaveDays = Math.max(0, totalUnpaidLeaveDays - passedUnpaidLeaveDays);
+    const effectiveHalfDayLopDays = Math.max(0, halfDayLopDays - passedHalfDayDays);
+    const lopDays = Math.max(0, absentDays + totalUnpaidLeaveDays + unpaidSandwichDays + halfDayLopDays - passedLeaveDays);
     const lopAmount = round2(lopDays * perDay);
 
     // Earnings Calculation
@@ -315,8 +342,27 @@ const calculateSalary = async (userId, month, year, mode = "final") => {
         absentDays,
         lopDays,
         lopAmount,
+        unpaidLeave: round2(effectiveUnpaidLeaveDays),
+        sandwichDays: round2(sandwichDaysAdded),
+        unpaidSandwichDays: round2(unpaidSandwichDays),
+        passedLeaveDays: round2(passedLeaveDays),
+        passableUnpaidDays: round2(passableUnpaidDays),
+        remainingPassableDays: round2(Math.max(0, passableUnpaidDays - passedLeaveDays)),
+        lopBreakdown: {
+            absentDays: round2(absentDays),
+            unpaidLeaveDays: round2(effectiveUnpaidLeaveDays),
+            halfDayDays: round2(effectiveHalfDayLopDays),
+            unpaidSandwichDays: round2(unpaidSandwichDays),
+            passedLeaveDays: round2(passedLeaveDays),
+            baseUnpaidLeaveDays: round2(totalUnpaidLeaveDays),
+            baseHalfDayDays: round2(halfDayLopDays),
+            passedUnpaidLeaveDays: round2(passedUnpaidLeaveDays),
+            passedAbsentDays: round2(passedAbsentDays),
+            passedHalfDayDays: round2(passedHalfDayDays),
+        },
+        holidays: holidaySet.size,
         absentAmt: 0,
-        paidLeave: payrollData.actualLeaveDays || 0,
+        paidLeave: round2(totalPaidLeaveDays + passedLeaveDays),
         halfDayDeduct: 0,
         unpaidLeaveAmt: 0,
         totalAttendanceDeductions,

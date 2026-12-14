@@ -39,6 +39,19 @@ const userSchema = new mongoose.Schema(
             select: false,
         },
 
+        tokenVersion: {
+            type: Number,
+            default: 0,
+            select: false,
+        },
+
+        passwordChangedAt: { type: Date, default: null, select: false },
+
+        passwordChangeOtpHash: { type: String, default: undefined, select: false },
+        passwordChangeOtpExpires: { type: Date, default: undefined, select: false },
+        passwordChangeOtpAttempts: { type: Number, default: 0, select: false },
+        pendingPasswordHash: { type: String, default: undefined, select: false },
+
         role: {
             type: String,
             enum: ["employee", "tl", "manager", "hr", "superadmin"],
@@ -415,23 +428,6 @@ const userSchema = new mongoose.Schema(
             reason: { type: String, default: "" },
         },
 
-        sessions: [
-            {
-                sessionId: { type: String, required: true },
-                deviceInfo: { type: String, default: "Unknown Device" },
-                ipAddress: { type: String, default: "" },
-                userAgent: { type: String, default: "" },
-                browser: { type: String, default: "" },
-                browserVersion: { type: String, default: "" },
-                os: { type: String, default: "" },
-                osVersion: { type: String, default: "" },
-                deviceType: { type: String, default: "Desktop" },
-                engine: { type: String, default: "" },
-                platform: { type: String, default: "" },
-                createdAt: { type: Date, default: Date.now },
-                lastActive: { type: Date, default: Date.now },
-            },
-        ],
     },
     {
         timestamps: true,
@@ -446,9 +442,6 @@ userSchema.methods.toJSON = function () {
     delete obj.password;
     delete obj.passwordResetTokenHash;
     delete obj.passwordResetExpires;
-
-    // Session details belong in the dedicated session API
-    delete obj.sessions;
 
     // Do not expose push notification credentials
     delete obj.fcmToken;

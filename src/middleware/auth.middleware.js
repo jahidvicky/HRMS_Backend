@@ -24,15 +24,14 @@ const protect = async (req, res, next) => {
             }
         );
 
-        if (!decoded.id || !decoded.sessionId) {
+        if (!decoded.id) {
             return res.status(401).json({
                 success: false,
-                message:
-                    "Invalid session. Please sign in again.",
+                message: "Invalid token. Please sign in again.",
             });
         }
 
-        const user = await User.findById(decoded.id);
+        const user = await User.findById(decoded.id).select("+tokenVersion +passwordChangedAt");
 
         if (
             !user ||
@@ -45,25 +44,21 @@ const protect = async (req, res, next) => {
             });
         }
 
-        const validSession = user.sessions?.some(
-            (session) =>
-                session.sessionId === decoded.sessionId
-        );
-
-        if (!validSession) {
+        if (decoded.tokenVersion !== undefined && decoded.tokenVersion !== user.tokenVersion) {
             return res.status(401).json({
                 success: false,
-                message:
-                    "Session has been revoked. Please sign in again.",
+                message: "Credentials changed. Please sign in again.",
+            });
+        }
+
+        if (user.passwordChangedAt && decoded.iat * 1000 < user.passwordChangedAt.getTime()) {
+            return res.status(401).json({
+                success: false,
+                message: "Credentials changed. Please sign in again.",
             });
         }
 
         req.user = user;
-
-        // Preserve compatibility with existing controllers
-        req.user.sessionId = decoded.sessionId;
-
-        req.sessionId = decoded.sessionId;
 
         next();
     } catch (error) {

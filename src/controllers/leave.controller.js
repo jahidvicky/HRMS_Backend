@@ -82,39 +82,66 @@ const finalizeApproval = async (leave) => {
         cursor.add(1, "day");
     }
 
-    const attendancesToOverwrite = await Attendance.find({
-        user: leave.user,
-        dateString: { $in: dateStrings },
-    }).lean();
+    const isHalfDayLeave = leave.duration === "half-day" || Number(leave.totalDays) === 0.5;
 
-    if (attendancesToOverwrite.length > 0) {
-        // Strip internal MongoDB fields to prevent DuplicateKey errors on restore
-        const strippedAttendances = attendancesToOverwrite.map(att => {
-            const { _id, __v, createdAt, updatedAt, ...rest } = att;
-            return rest;
+    // A half-day request covers only one part of the employee's shift. Keep
+    // any punches for the working half; full-day leave still replaces them.
+    if (!isHalfDayLeave) {
+        const attendancesToOverwrite = await Attendance.find({
+            user: leave.user,
+            dateString: { $in: dateStrings },
+        }).lean();
+
+        if (attendancesToOverwrite.length > 0) {
+            const strippedAttendances = attendancesToOverwrite.map(att => {
+                const { _id, __v, createdAt, updatedAt, ...rest } = att;
+                return rest;
+            });
+            leave.overwrittenAttendances = strippedAttendances;
+        }
+
+        await Attendance.deleteMany({
+            user: leave.user,
+            dateString: { $in: dateStrings },
         });
-        leave.overwrittenAttendances = strippedAttendances;
     }
-
-    await Attendance.deleteMany({
-        user: leave.user,
-        dateString: { $in: dateStrings },
-    });
 
     // ── 2. Deduct leave balance (only once, by final approver)
     const user = await User.findById(leave.user);
 
     // ── AFTER (fixed) ──
-    const leaveType = leave.type; // "casual" | "sick" | "earned"
+    const leaveType = leave.type === "short-leave" ? "shortLeave" : leave.type;
     const typeBalance = user.leaveBalance?.[leaveType];
+
+    // Short leave is a separate monthly allowance. Refresh it for the month
+    // of the requested leave before allocating its paid day.
+    if (leaveType === "shortLeave" && typeBalance) {
+        const leaveMonth = moment(leave.fromDate).tz("Asia/Kolkata").month() + 1;
+        const leaveYear = moment(leave.fromDate).tz("Asia/Kolkata").year();
+        const sameMonth = typeBalance.lastGrantedMonth === leaveMonth && typeBalance.lastGrantedYear === leaveYear;
+        if (!sameMonth) {
+            typeBalance.total = 1;
+            typeBalance.used = 0;
+            typeBalance.lastGrantedMonth = leaveMonth;
+            typeBalance.lastGrantedYear = leaveYear;
+        }
+    }
 
     const available = typeBalance
         ? Math.max(0, typeBalance.total - typeBalance.used)
         : 0;
 
-    const paidDays = Math.min(available, leave.totalDays);
-    const unpaidDays = leave.totalDays - paidDays;
+    const requestedDays = leaveType === "shortLeave"
+        ? 1
+        : (isHalfDayLeave ? 0.5 : leave.totalDays);
+    const paidDays = Math.min(available, requestedDays);
+    const unpaidDays = requestedDays - paidDays;
 
+    leave.totalDays = requestedDays;
+    if (leaveType === "shortLeave") {
+        leave.duration = "full-day";
+        leave.halfDaySession = null;
+    }
     leave.paidDays = paidDays;
     leave.unpaidDays = unpaidDays;
 

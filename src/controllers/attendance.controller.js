@@ -112,7 +112,7 @@ const punchIn = async (req, res) => {
 
         let isHalfDayLeaveOverride = false;
         if (leave) {
-            const isHalfDayLeave = leave.leaveType === "half-day" || leave.halfDay === true;
+            const isHalfDayLeave = leave.duration === "half-day" || leave.totalDays === 0.5 || leave.halfDay === true;
             if (!isHalfDayLeave) return res.status(400).json({ success: false, message: "You are on approved leave" });
             isHalfDayLeaveOverride = true;
         }
@@ -385,7 +385,9 @@ const punchOut = async (req, res) => {
         if (moment(nowDate).isBefore(attendance.punchIn)) return res.status(400).json({ success: false, message: "Punch-out cannot be before punch-in" });
 
         const leave = await Leave.findOne({ user: userId, status: "approved", fromDate: { $lte: todayEnd }, toDate: { $gte: todayStart } }).lean();
-        const isHalfDayLeaveOverride = leave ? (leave.leaveType === "half-day" || leave.halfDay === true) : false;
+        const isHalfDayLeaveOverride = leave
+            ? (leave.duration === "half-day" || leave.totalDays === 0.5 || leave.halfDay === true)
+            : false;
 
         const evalResult = await evaluateAttendance({
             userId,

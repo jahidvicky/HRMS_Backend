@@ -1,0 +1,602 @@
+{
+  "development": {
+    "title": "Code Quest",
+    "subtitle": "Debug snippets and strengthen practical development skills.",
+    "icon": "</>",
+    "color": "#635bdb",
+    "questions": [
+      {
+        "prompt": "What does this JavaScript return?  `typeof null`",
+        "options": [
+          "\"null\"",
+          "\"object\"",
+          "undefined",
+          "It throws an error"
+        ],
+        "answer": 1,
+        "clue": "This is a well-known JavaScript quirk.",
+        "lesson": "It returns \"object\". This is a legacy JavaScript behavior; check for null with `value === null`.",
+        "id": "development-0",
+        "hi": {
+          "prompt": "यह JavaScript क्या लौटाता है? `typeof null`",
+          "options": [
+            "\"null\"",
+            "\"object\"",
+            "undefined",
+            "यह त्रुटि देता है"
+          ],
+          "clue": "यह JavaScript का एक प्रसिद्ध व्यवहार है।",
+          "lesson": "यह \"object\" लौटाता है। यह पुराना JavaScript व्यवहार है; null जाँचने के लिए `value === null` करें।"
+        }
+      },
+      {
+        "prompt": "Which HTTP status usually means a resource was created successfully?",
+        "options": [
+          "200 OK",
+          "201 Created",
+          "204 No Content",
+          "302 Found"
+        ],
+        "answer": 1,
+        "clue": "Look for the status whose name says the resource now exists.",
+        "lesson": "201 Created indicates a request succeeded and created a resource, commonly after POST.",
+        "id": "development-1",
+        "hi": {
+          "prompt": "किस HTTP status का अर्थ है कि resource सफलतापूर्वक बनाया गया?",
+          "options": [
+            "200 OK",
+            "201 Created",
+            "204 No Content",
+            "302 Found"
+          ],
+          "clue": "उस status को चुनें जिसका नाम बताता है कि resource बन गया।",
+          "lesson": "201 Created बताता है कि request सफल हुई और resource बनाया गया—अक्सर POST के बाद।"
+        }
+      },
+      {
+        "prompt": "Why should a React list item have a stable `key`?",
+        "options": [
+          "To style the item",
+          "To help React track items between renders",
+          "To make state global",
+          "To prevent every re-render"
+        ],
+        "answer": 1,
+        "clue": "It helps reconciliation identify which item changed.",
+        "lesson": "Stable keys help React match items between renders, especially when a list is reordered or updated.",
+        "id": "development-2",
+        "hi": {
+          "prompt": "React list item में स्थिर `key` क्यों होना चाहिए?",
+          "options": [
+            "सजावट के लिए",
+            "React को render के बीच item पहचानने में मदद के लिए",
+            "state को global बनाने के लिए",
+            "हर re-render रोकने के लिए"
+          ],
+          "clue": "यह React को पहचानने में मदद करता है कि कौन-सा item बदला।",
+          "lesson": "स्थिर key से React render के बीच items पहचान सकता है, खासकर list reorder या update होने पर।"
+        }
+      },
+      {
+        "prompt": "Which SQL clause filters rows before grouping?",
+        "options": [
+          "HAVING",
+          "ORDER BY",
+          "WHERE",
+          "LIMIT"
+        ],
+        "answer": 2,
+        "clue": "It is usually written before GROUP BY.",
+        "lesson": "WHERE filters individual rows before aggregation. HAVING filters grouped results.",
+        "id": "development-3",
+        "hi": {
+          "prompt": "Grouping से पहले rows को filter करने के लिए कौन-सा SQL clause है?",
+          "options": [
+            "HAVING",
+            "ORDER BY",
+            "WHERE",
+            "LIMIT"
+          ],
+          "clue": "यह आमतौर पर GROUP BY से पहले लिखा जाता है।",
+          "lesson": "WHERE aggregation से पहले individual rows filter करता है। HAVING grouped results filter करता है।"
+        }
+      },
+      {
+        "prompt": "What is the main purpose of a database index?",
+        "options": [
+          "Encrypt all records",
+          "Speed up selected lookups",
+          "Prevent duplicate columns",
+          "Back up the database"
+        ],
+        "answer": 1,
+        "clue": "Think about faster reads, with some write/storage cost.",
+        "lesson": "Indexes can make queries faster, but they use storage and may slow inserts or updates.",
+        "id": "development-4",
+        "hi": {
+          "prompt": "Database index का मुख्य उद्देश्य क्या है?",
+          "options": [
+            "सभी records encrypt करना",
+            "कुछ lookups तेज करना",
+            "duplicate columns रोकना",
+            "database backup करना"
+          ],
+          "clue": "इससे reads तेज होते हैं, लेकिन writes और storage पर लागत हो सकती है।",
+          "lesson": "Index queries को तेज कर सकता है, पर storage लेता है और inserts/updates धीमे कर सकता है।"
+        }
+      },
+      {
+        "prompt": "What does `git revert` do?",
+        "options": [
+          "Deletes a branch",
+          "Creates a new commit that undoes a prior commit",
+          "Erases all local history",
+          "Renames a commit"
+        ],
+        "answer": 1,
+        "clue": "It preserves shared history by recording an inverse change.",
+        "lesson": "`git revert` adds a new commit that reverses another commit, making it suitable for shared branches.",
+        "id": "development-5",
+        "hi": {
+          "prompt": "`git revert` क्या करता है?",
+          "options": [
+            "Branch हटाता है",
+            "पिछले commit को undo करने वाला नया commit बनाता है",
+            "सारा local history मिटाता है",
+            "Commit का नाम बदलता है"
+          ],
+          "clue": "यह shared history सुरक्षित रखते हुए उलटा बदलाव दर्ज करता है।",
+          "lesson": "`git revert` बदलाव को उलटने के लिए नया commit बनाता है; shared branches के लिए यह उपयोगी है।"
+        }
+      },
+      {
+        "prompt": "Which practice reduces cross-site scripting risk when rendering user input?",
+        "options": [
+          "Disable HTTPS",
+          "Escape or sanitize untrusted content",
+          "Store input in localStorage",
+          "Use longer URLs"
+        ],
+        "answer": 1,
+        "clue": "Treat user content as data, never trusted markup.",
+        "lesson": "Escape text by default. If HTML is required, sanitize it with a maintained allowlist-based sanitizer.",
+        "id": "development-6",
+        "hi": {
+          "prompt": "User input render करते समय XSS जोखिम घटाने का अच्छा तरीका क्या है?",
+          "options": [
+            "HTTPS बंद करना",
+            "अविश्वसनीय content escape या sanitize करना",
+            "Input localStorage में रखना",
+            "लंबे URL उपयोग करना"
+          ],
+          "clue": "User content को data मानें, भरोसेमंद markup नहीं।",
+          "lesson": "Text को default रूप से escape करें। HTML जरूरी हो तो maintained sanitizer से साफ करें।"
+        }
+      },
+      {
+        "prompt": "What is the purpose of an API request timeout?",
+        "options": [
+          "Retry forever",
+          "Stop waiting after a defined period",
+          "Hide server errors",
+          "Increase payload size"
+        ],
+        "answer": 1,
+        "clue": "It bounds how long a client waits.",
+        "lesson": "Timeouts prevent requests from hanging indefinitely and let the application recover or show a useful error.",
+        "id": "development-7",
+        "hi": {
+          "prompt": "API request timeout किसलिए होता है?",
+          "options": [
+            "हमेशा retry करने के लिए",
+            "तय समय बाद इंतज़ार रोकने के लिए",
+            "Server errors छिपाने के लिए",
+            "Payload बड़ा करने के लिए"
+          ],
+          "clue": "यह तय करता है कि client कितनी देर तक इंतज़ार करेगा।",
+          "lesson": "Timeout request को अनिश्चित समय तक अटकने से रोकता है और app को error दिखाने या recovery का मौका देता है।"
+        }
+      }
+    ]
+  },
+  "seo": {
+    "title": "SEO Signal Hunt",
+    "subtitle": "Solve search visibility scenarios and learn why each action matters.",
+    "icon": "⌕",
+    "color": "#159c79",
+    "questions": [
+      {
+        "prompt": "A page is valuable but absent from search results. What should you check first?",
+        "options": [
+          "Its button radius",
+          "Indexability, robots directives, and Search Console status",
+          "Its social likes",
+          "The footer color"
+        ],
+        "answer": 1,
+        "clue": "First confirm search engines are allowed to include it.",
+        "lesson": "Verify crawl access, canonical directives, noindex tags, and indexing status before optimizing copy.",
+        "id": "seo-0",
+        "hi": {
+          "prompt": "एक उपयोगी page search results में नहीं है। पहले क्या जाँचेंगे?",
+          "options": [
+            "Button का radius",
+            "Indexability, robots directives और Search Console status",
+            "Social likes",
+            "Footer का रंग"
+          ],
+          "clue": "पहले पुष्टि करें कि search engines को page शामिल करने की अनुमति है।",
+          "lesson": "Copy optimize करने से पहले crawl access, canonical directives, noindex tags और indexing status जाँचें।"
+        }
+      },
+      {
+        "prompt": "Two URLs have the same content and should consolidate ranking signals. What helps?",
+        "options": [
+          "Canonical link to the preferred URL",
+          "Add more H1 tags",
+          "Block both in robots.txt",
+          "Change image alt text"
+        ],
+        "answer": 0,
+        "clue": "Tell crawlers which duplicate URL is preferred.",
+        "lesson": "A canonical link is a strong signal for the preferred version of duplicate or near-duplicate pages.",
+        "id": "seo-1",
+        "hi": {
+          "prompt": "दो URL में समान content है और ranking signals एक जगह जोड़ने हैं। क्या मदद करेगा?",
+          "options": [
+            "पसंदीदा URL पर canonical link",
+            "और H1 जोड़ना",
+            "दोनों को robots.txt में block करना",
+            "Image alt text बदलना"
+          ],
+          "clue": "Crawler को बताएं कि duplicate में कौन-सा URL पसंदीदा है।",
+          "lesson": "Canonical link duplicate या लगभग समान pages के लिए पसंदीदा version का मजबूत संकेत है।"
+        }
+      },
+      {
+        "prompt": "What is a good title tag practice?",
+        "options": [
+          "Use the same title on every page",
+          "Describe the page specifically and naturally",
+          "Repeat keywords many times",
+          "Leave it blank"
+        ],
+        "answer": 1,
+        "clue": "Help people and search engines understand this page.",
+        "lesson": "Write a unique, accurate title that reflects the page and its search intent. Avoid keyword stuffing.",
+        "id": "seo-2",
+        "hi": {
+          "prompt": "अच्छे title tag का तरीका क्या है?",
+          "options": [
+            "हर page पर एक जैसा title",
+            "Page को स्पष्ट और स्वाभाविक ढंग से बताना",
+            "Keywords बार-बार दोहराना",
+            "खाली छोड़ना"
+          ],
+          "clue": "लोगों और search engines को page समझने में मदद करें।",
+          "lesson": "हर page के लिए सटीक, अलग title लिखें जो page और search intent बताए। Keyword stuffing न करें।"
+        }
+      },
+      {
+        "prompt": "A page ranks for the wrong query. What should guide content changes?",
+        "options": [
+          "Search intent and the actual query",
+          "More random keywords",
+          "A longer footer",
+          "Removing all headings"
+        ],
+        "answer": 0,
+        "clue": "Consider what the searcher is trying to accomplish.",
+        "lesson": "Align useful content with the intent behind the query—informational, navigational, or transactional.",
+        "id": "seo-3",
+        "hi": {
+          "prompt": "Page गलत query पर rank कर रहा है। Content बदलाव किस आधार पर करें?",
+          "options": [
+            "Search intent और असली query",
+            "और random keywords",
+            "लंबा footer",
+            "सभी headings हटाना"
+          ],
+          "clue": "सोचें कि search करने वाला क्या करना चाहता है।",
+          "lesson": "उपयोगी content को query के intent—जानकारी, navigation या transaction—से मेल कराएँ।"
+        }
+      },
+      {
+        "prompt": "Which change most directly improves image accessibility and context?",
+        "options": [
+          "Descriptive alt text when the image conveys information",
+          "Use a larger file",
+          "Repeat the filename in the title",
+          "Hide the image from browsers"
+        ],
+        "answer": 0,
+        "clue": "Describe meaningful image content for people using assistive technology.",
+        "lesson": "Alt text should communicate an informative image's purpose or content. Decorative images can use empty alt text.",
+        "id": "seo-4",
+        "hi": {
+          "prompt": "Meaningful image के लिए accessibility और context में कौन-सा बदलाव मदद करता है?",
+          "options": [
+            "वर्णनात्मक alt text",
+            "बड़ी file",
+            "Title में filename दोहराना",
+            "Browser से image छिपाना"
+          ],
+          "clue": "Assistive technology उपयोग करने वालों के लिए image का अर्थ बताएं।",
+          "lesson": "Alt text informative image का उद्देश्य या content बताता है। Decorative image में empty alt text हो सकता है।"
+        }
+      },
+      {
+        "prompt": "What does a 301 redirect normally indicate?",
+        "options": [
+          "Temporary move",
+          "Permanent move",
+          "Authentication required",
+          "Server is unavailable"
+        ],
+        "answer": 1,
+        "clue": "It is used when the URL has permanently changed.",
+        "lesson": "A 301 is a permanent redirect. Update internal links and sitemaps to the destination URL too.",
+        "id": "seo-5",
+        "hi": {
+          "prompt": "301 redirect आमतौर पर क्या बताता है?",
+          "options": [
+            "अस्थायी बदलाव",
+            "स्थायी बदलाव",
+            "Authentication जरूरी",
+            "Server उपलब्ध नहीं"
+          ],
+          "clue": "URL स्थायी रूप से बदला हो तो इसका उपयोग होता है।",
+          "lesson": "301 permanent redirect है। Internal links और sitemap को भी नए destination पर update करें।"
+        }
+      },
+      {
+        "prompt": "Why submit an XML sitemap?",
+        "options": [
+          "Guarantee top rankings",
+          "Help crawlers discover important URLs",
+          "Replace internal links",
+          "Block duplicate content"
+        ],
+        "answer": 1,
+        "clue": "It is a discovery aid, not a ranking guarantee.",
+        "lesson": "A sitemap helps search engines discover canonical URLs but does not guarantee crawling or indexing.",
+        "id": "seo-6",
+        "hi": {
+          "prompt": "XML sitemap क्यों submit करते हैं?",
+          "options": [
+            "Top ranking की guarantee",
+            "Crawler को महत्वपूर्ण URL खोजने में मदद",
+            "Internal links की जगह लेने",
+            "Duplicate content रोकने"
+          ],
+          "clue": "यह खोज में मदद है, ranking की guarantee नहीं।",
+          "lesson": "Sitemap canonical URLs खोजने में मदद कर सकता है, लेकिन crawling या indexing की guarantee नहीं देता।"
+        }
+      },
+      {
+        "prompt": "What is a useful first response to a sudden organic traffic drop?",
+        "options": [
+          "Rewrite every page immediately",
+          "Compare dates, queries, pages, and technical/indexing changes",
+          "Buy backlinks",
+          "Delete the sitemap"
+        ],
+        "answer": 1,
+        "clue": "Diagnose the size, timing, and affected areas before changing content.",
+        "lesson": "Segment the drop in analytics/Search Console, then check releases, indexing, seasonality, and search changes.",
+        "id": "seo-7",
+        "hi": {
+          "prompt": "Organic traffic अचानक घटे तो पहले क्या करें?",
+          "options": [
+            "तुरंत हर page rewrite",
+            "Dates, queries, pages और technical/indexing changes की तुलना",
+            "Backlinks खरीदना",
+            "Sitemap हटाना"
+          ],
+          "clue": "बदलाव करने से पहले गिरावट का समय और प्रभावित हिस्से समझें।",
+          "lesson": "Analytics/Search Console में गिरावट को बाँटकर releases, indexing, seasonality और search changes जाँचें।"
+        }
+      }
+    ]
+  },
+  "email": {
+    "title": "Campaign Lab",
+    "subtitle": "Practice deliverability, segmentation, and useful campaign decisions.",
+    "icon": "✉",
+    "color": "#db8a18",
+    "questions": [
+      {
+        "prompt": "What is the strongest basis for an email marketing audience?",
+        "options": [
+          "A purchased list",
+          "Permission and relevant first-party data",
+          "Every address found online",
+          "Only job title"
+        ],
+        "answer": 1,
+        "clue": "Consent and relevance protect trust and deliverability.",
+        "lesson": "Use permission-based, relevant first-party data and honor unsubscribe and preference requests.",
+        "id": "email-0",
+        "hi": {
+          "prompt": "Email marketing audience का सबसे अच्छा आधार क्या है?",
+          "options": [
+            "खरीदी हुई list",
+            "Permission और प्रासंगिक first-party data",
+            "Online मिली सभी addresses",
+            "केवल job title"
+          ],
+          "clue": "Consent और relevance भरोसे तथा deliverability के लिए जरूरी हैं।",
+          "lesson": "Permission-based, relevant first-party data उपयोग करें और unsubscribe/preferences का सम्मान करें।"
+        }
+      },
+      {
+        "prompt": "A campaign has many opens but few clicks. What should you inspect?",
+        "options": [
+          "Whether the message and CTA deliver on the subject line",
+          "Only the sending domain age",
+          "The recipient's screen brightness",
+          "The unsubscribe footer color"
+        ],
+        "answer": 0,
+        "clue": "The email got attention; now check the value and next step inside it.",
+        "lesson": "Make the message relevant to its promise and use a clear, useful call to action. Also review link placement and mobile rendering.",
+        "id": "email-1",
+        "hi": {
+          "prompt": "Campaign के opens अधिक लेकिन clicks कम हैं। क्या जाँचें?",
+          "options": [
+            "क्या email का message और CTA subject line के वादे के अनुसार है",
+            "केवल sending domain की उम्र",
+            "Recipient की screen brightness",
+            "Unsubscribe footer का रंग"
+          ],
+          "clue": "Email ने ध्यान पाया; अब अंदर का उपयोग और अगला कदम जाँचें।",
+          "lesson": "Message को उसके वादे से मेल रखें और स्पष्ट उपयोगी CTA दें। Links की जगह और mobile rendering भी जाँचें।"
+        }
+      },
+      {
+        "prompt": "Why segment a mailing list?",
+        "options": [
+          "To send the same content more often",
+          "To tailor relevant content to audience needs",
+          "To avoid consent",
+          "To hide unsubscribe links"
+        ],
+        "answer": 1,
+        "clue": "Different groups can have different interests or lifecycle stages.",
+        "lesson": "Segmentation helps send more relevant messages based on valid signals such as preferences or lifecycle stage.",
+        "id": "email-2",
+        "hi": {
+          "prompt": "Mailing list को segment क्यों करें?",
+          "options": [
+            "एक जैसा content अधिक बार भेजने",
+            "Audience की जरूरत के अनुसार content देने",
+            "Consent से बचने",
+            "Unsubscribe link छिपाने"
+          ],
+          "clue": "अलग समूहों की रुचि या lifecycle अलग हो सकती है।",
+          "lesson": "Preferences या lifecycle जैसे वैध संकेतों के आधार पर segmentation अधिक relevant emails भेजने में मदद करती है।"
+        }
+      },
+      {
+        "prompt": "What should a good subject line do?",
+        "options": [
+          "Make an accurate, clear promise",
+          "Use misleading urgency",
+          "Hide the sender identity",
+          "Use all caps and many symbols"
+        ],
+        "answer": 0,
+        "clue": "Set the right expectation for what is in the email.",
+        "lesson": "Clear, truthful subject lines build trust and align expectations; avoid deceptive claims and excessive gimmicks.",
+        "id": "email-3",
+        "hi": {
+          "prompt": "एक अच्छा subject line क्या करता है?",
+          "options": [
+            "सटीक और स्पष्ट वादा करता है",
+            "भ्रामक urgency बनाता है",
+            "Sender पहचान छिपाता है",
+            "ALL CAPS और कई symbols रखता है"
+          ],
+          "clue": "Email में क्या है, इसकी सही अपेक्षा बनाएँ।",
+          "lesson": "स्पष्ट और सच्चा subject line भरोसा बनाता है। भ्रामक दावे और अत्यधिक gimmicks से बचें।"
+        }
+      },
+      {
+        "prompt": "What is SPF used for in email authentication?",
+        "options": [
+          "Specify sending hosts authorized for a domain",
+          "Encrypt the message body",
+          "Manage unsubscribe links",
+          "Resize email images"
+        ],
+        "answer": 0,
+        "clue": "It publishes which servers may send for a domain.",
+        "lesson": "SPF lets receiving systems check whether a sending host is authorized by the domain's SPF record.",
+        "id": "email-4",
+        "hi": {
+          "prompt": "Email authentication में SPF किसलिए है?",
+          "options": [
+            "Domain से अधिकृत sending hosts बताने",
+            "Message encrypt करने",
+            "Unsubscribe link संभालने",
+            "Images resize करने"
+          ],
+          "clue": "यह बताता है कि कौन-से servers domain से email भेज सकते हैं।",
+          "lesson": "SPF receiving systems को जाँचने देता है कि sending host domain के SPF record से authorized है।"
+        }
+      },
+      {
+        "prompt": "What does a hard bounce usually mean?",
+        "options": [
+          "A permanent delivery failure",
+          "The recipient opened twice",
+          "The email was forwarded",
+          "A temporary delay"
+        ],
+        "answer": 0,
+        "clue": "This address or destination is not deliverable as sent.",
+        "lesson": "Hard bounces commonly indicate invalid or nonexistent addresses; suppress them to protect reputation.",
+        "id": "email-5",
+        "hi": {
+          "prompt": "Hard bounce का आमतौर पर क्या अर्थ है?",
+          "options": [
+            "स्थायी delivery failure",
+            "Recipient ने दो बार खोला",
+            "Email forward हुआ",
+            "अस्थायी देरी"
+          ],
+          "clue": "यह address इस तरह deliver नहीं हो सकता।",
+          "lesson": "Hard bounce अक्सर invalid या मौजूद न होने वाले address का संकेत है; sender reputation के लिए उसे suppress करें।"
+        }
+      },
+      {
+        "prompt": "Which metric better indicates a campaign drove action than opens alone?",
+        "options": [
+          "Click-through or conversion rate",
+          "Number of images",
+          "Subject line length",
+          "Send volume"
+        ],
+        "answer": 0,
+        "clue": "Measure the action tied to your campaign goal.",
+        "lesson": "Clicks and conversions show engagement with the intended action. Opens can be affected by privacy features.",
+        "id": "email-6",
+        "hi": {
+          "prompt": "Opens से बेहतर कौन-सा metric बताता है कि campaign ने action करवाया?",
+          "options": [
+            "Click-through या conversion rate",
+            "Images की संख्या",
+            "Subject line की लंबाई",
+            "Send volume"
+          ],
+          "clue": "Campaign के लक्ष्य से जुड़े action को मापें।",
+          "lesson": "Clicks और conversions लक्ष्य वाले action को दिखाते हैं। Privacy features के कारण opens प्रभावित हो सकते हैं।"
+        }
+      },
+      {
+        "prompt": "What is the safest way to test a new campaign before broad sending?",
+        "options": [
+          "Send to the entire list first",
+          "Test rendering and links, then send a small monitored segment",
+          "Remove authentication",
+          "Skip unsubscribe checks"
+        ],
+        "answer": 1,
+        "clue": "Use a controlled rollout and check the actual recipient experience.",
+        "lesson": "Proofread, test links and rendering, verify consent/suppression and authentication, then monitor a limited send.",
+        "id": "email-7",
+        "hi": {
+          "prompt": "नई campaign को बड़े send से पहले सुरक्षित ढंग से कैसे जाँचें?",
+          "options": [
+            "पहले पूरी list को भेजें",
+            "Rendering और links test करें, फिर छोटा monitored segment भेजें",
+            "Authentication हटाएँ",
+            "Unsubscribe checks छोड़ें"
+          ],
+          "clue": "नियंत्रित rollout करें और recipient का अनुभव जाँचें।",
+          "lesson": "Proofread करें, links/rendering test करें, consent/suppression और authentication verify कर छोटा send monitor करें।"
+        }
+      }
+    ]
+  }
+}

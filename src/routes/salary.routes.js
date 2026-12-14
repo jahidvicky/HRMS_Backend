@@ -9,7 +9,7 @@ const { getMonthlySalary, updateSalaryAccess, updateSalaryStructure } = require(
 router.get(
     "/:userId/monthly",
     protect,
-    allowRoles("hr", "employee", "tl", "manager"),
+    allowRoles("hr", "tl", "manager"),
     getMonthlySalary
 );
 

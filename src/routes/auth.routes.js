@@ -4,9 +4,6 @@ const router = express.Router();
 const {
     login,
     getMe,
-    getSessions,
-    logoutSession,
-    logoutAllSessions,
     requestPasswordReset,
     completePasswordReset,
 } = require("../controllers/auth.controller");
@@ -40,19 +37,5 @@ router.post(
 // Protected authentication routes
 
 router.get("/me", protect, getMe);
-
-router.get("/sessions", protect, getSessions);
-
-router.delete(
-    "/sessions/:sessionId",
-    protect,
-    logoutSession
-);
-
-router.post(
-    "/sessions/logout-all",
-    protect,
-    logoutAllSessions
-);
 
 module.exports = router;

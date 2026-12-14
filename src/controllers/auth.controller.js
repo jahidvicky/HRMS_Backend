@@ -1,7 +1,6 @@
 const User = require("../models/user.model");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const { v4: uuidv4 } = require("uuid");
 const crypto = require("crypto");
 const AuthAttempt = require("../models/authAttempt.model");
 
@@ -40,93 +39,13 @@ const parseDeviceInfo = (userAgent = "") => {
     return "Desktop Browser";
 };
 
-// Returns { browser, browserVersion, os, osVersion, deviceType, engine }
-const parseUserAgentDetails = (userAgent = "") => {
-    if (!userAgent) return {};
-
-    // ── Browser + version ──
-    let browser = "Unknown Browser";
-    let browserVersion = "";
-
-    if (/Edg\//i.test(userAgent)) {
-        browser = "Edge";
-        browserVersion = (userAgent.match(/Edg\/([\d.]+)/) || [])[1] || "";
-    } else if (/OPR\//i.test(userAgent) || /Opera/i.test(userAgent)) {
-        browser = "Opera";
-        browserVersion = (userAgent.match(/(?:OPR|Opera)\/([\d.]+)/) || [])[1] || "";
-    } else if (/Firefox\//i.test(userAgent)) {
-        browser = "Firefox";
-        browserVersion = (userAgent.match(/Firefox\/([\d.]+)/) || [])[1] || "";
-    } else if (/SamsungBrowser\//i.test(userAgent)) {
-        browser = "Samsung Browser";
-        browserVersion = (userAgent.match(/SamsungBrowser\/([\d.]+)/) || [])[1] || "";
-    } else if (/Chrome\//i.test(userAgent) && !/Chromium/i.test(userAgent)) {
-        browser = "Chrome";
-        browserVersion = (userAgent.match(/Chrome\/([\d.]+)/) || [])[1] || "";
-    } else if (/Safari\//i.test(userAgent)) {
-        browser = "Safari";
-        browserVersion = (userAgent.match(/Version\/([\d.]+)/) || [])[1] || "";
-    }
-
-    // ── OS + version ──
-    let os = "Unknown OS";
-    let osVersion = "";
-
-    if (/Windows NT/i.test(userAgent)) {
-        os = "Windows";
-        const ntMap = {
-            "10.0": "11/10", "6.3": "8.1", "6.2": "8",
-            "6.1": "7", "6.0": "Vista", "5.1": "XP",
-        };
-        const ntVer = (userAgent.match(/Windows NT ([\d.]+)/) || [])[1] || "";
-        osVersion = ntMap[ntVer] || ntVer;
-    } else if (/Android/i.test(userAgent)) {
-        os = "Android";
-        osVersion = (userAgent.match(/Android ([\d.]+)/) || [])[1] || "";
-    } else if (/iPhone OS/i.test(userAgent)) {
-        os = "iOS";
-        osVersion = ((userAgent.match(/iPhone OS ([\d_]+)/) || [])[1] || "").replace(/_/g, ".");
-    } else if (/iPad.*OS/i.test(userAgent)) {
-        os = "iPadOS";
-        osVersion = ((userAgent.match(/OS ([\d_]+)/) || [])[1] || "").replace(/_/g, ".");
-    } else if (/Macintosh|Mac OS X/i.test(userAgent)) {
-        os = "macOS";
-        osVersion = ((userAgent.match(/Mac OS X ([\d_.]+)/) || [])[1] || "").replace(/_/g, ".");
-    } else if (/Linux/i.test(userAgent)) {
-        os = "Linux";
-    }
-
-    // ── Device type ──
-    let deviceType = "Desktop";
-    if (/mobile/i.test(userAgent) && !/ipad/i.test(userAgent)) deviceType = "Mobile";
-    else if (/ipad|tablet/i.test(userAgent)) deviceType = "Tablet";
-
-    // ── Engine ──
-    let engine = "Unknown";
-    if (/Gecko\/\d/i.test(userAgent) && /Firefox/i.test(userAgent)) engine = "Gecko";
-    else if (/AppleWebKit/i.test(userAgent)) engine = "Blink/WebKit";
-    else if (/Trident/i.test(userAgent)) engine = "Trident";
-
-    // ── Platform ──
-    const platform = /Win64|WOW64/i.test(userAgent) ? "Win64"
-        : /Win32/i.test(userAgent) ? "Win32"
-            : /arm/i.test(userAgent) ? "ARM"
-                : "";
-
-    return { browser, browserVersion, os, osVersion, deviceType, engine, platform };
-};
-
-
-const generateToken = (user, sessionId) => {
-    if (!sessionId) {
-        throw new Error("Session ID is required");
-    }
-
+const generateToken = (user) => {
     return jwt.sign(
         {
             id: user._id,
             role: user.role,
-            sessionId,
+            tokenVersion: user.tokenVersion || 0,
+            iat: Math.ceil(Date.now() / 1000),
         },
         process.env.JWT_SECRET,
         {
@@ -171,12 +90,14 @@ const signup = async (req, res) => {
         });
 
         const token = generateToken(user);
+        const publicUser = user.toObject();
+        delete publicUser.salary;
 
         res.status(201).json({
             success: true,
             message: "User registered successfully",
             token,
-            user,
+            user: publicUser,
         });
 
     } catch (error) {
@@ -195,7 +116,7 @@ const login = async (req, res) => {
         const user = await User.findOne({
             email,
             isDeleted: { $ne: true },
-        }).select("+password");
+        }).select("+password +tokenVersion");
 
         const isMatch = await bcrypt.compare(
             password,
@@ -218,24 +139,9 @@ const login = async (req, res) => {
             });
         }
 
-        const sessionId = uuidv4();
-
-        const userAgent =
-            req.headers["user-agent"] || "";
-
-        const ipAddress =
-            req.ip ||
-            req.socket?.remoteAddress ||
-            "";
-
-        const deviceInfo = parseDeviceInfo(userAgent);
-
-        const deviceDetails =
-            parseUserAgentDetails(userAgent);
-
         const now = new Date();
 
-        const sessionUpdate = await User.updateOne(
+        const loginUpdate = await User.updateOne(
             {
                 _id: user._id,
                 password: user.password,
@@ -246,28 +152,10 @@ const login = async (req, res) => {
                 $set: {
                     lastLogin: now,
                 },
-
-                $push: {
-                    sessions: {
-                        $each: [
-                            {
-                                sessionId,
-                                deviceInfo,
-                                ipAddress,
-                                userAgent,
-                                ...deviceDetails,
-                                createdAt: now,
-                                lastActive: now,
-                            },
-                        ],
-
-                        $slice: -10,
-                    },
-                },
             }
         );
 
-        if (!sessionUpdate.matchedCount) {
+        if (!loginUpdate.matchedCount) {
             return res.status(401).json({
                 success: false,
                 message:
@@ -277,7 +165,7 @@ const login = async (req, res) => {
 
         user.lastLogin = now;
 
-        const token = generateToken(user, sessionId);
+        const token = generateToken(user);
 
         // ── Device Token Logic ────────────────────────────────────────
         let deviceToken = null;
@@ -374,11 +262,13 @@ const login = async (req, res) => {
             });
         }
 
+        const publicUser = user.toObject();
+        delete publicUser.salary;
         return res.status(200).json({
             success: true,
             message: "Login successful",
             token,
-            user,
+            user: publicUser,
             deviceToken,
             devicePending,
             deviceApprovalId,
@@ -400,103 +290,15 @@ const login = async (req, res) => {
 
 const getMe = async (req, res) => {
     try {
-        const user = await User.findById(req.user.id).select("-password");
+        const user = await User.findById(req.user.id).select("-password -salary");
 
         if (!user) {
             return res.status(404).json({ message: "User not found" });
         }
 
-        // Refresh lastActive for current session
-        if (req.user.sessionId) {
-            await User.updateOne(
-                { _id: user._id, "sessions.sessionId": req.user.sessionId },
-                { $set: { "sessions.$.lastActive": new Date() } }
-            );
-        }
-
         res.json({ user });
     } catch (error) {
         res.status(500).json({ message: "Server error" });
-    }
-};
-
-// ─────────────────────────────────────────────
-//  GET ALL SESSIONS
-// ─────────────────────────────────────────────
-const getSessions = async (req, res) => {
-    try {
-        const user = await User.findById(req.user.id).select("sessions");
-        if (!user) return res.status(404).json({ success: false, message: "User not found" });
-
-        // Mark which session is current
-        const sessions = user.sessions.map((s) => ({
-            sessionId: s.sessionId,
-            deviceInfo: s.deviceInfo,
-            ipAddress: s.ipAddress,
-            createdAt: s.createdAt,
-            lastActive: s.lastActive,
-            isCurrent: s.sessionId === req.user.sessionId,
-        }));
-
-        // Sort: current first, then most recent
-        sessions.sort((a, b) => {
-            if (a.isCurrent) return -1;
-            if (b.isCurrent) return 1;
-            return new Date(b.lastActive) - new Date(a.lastActive);
-        });
-
-        res.json({ success: true, sessions });
-    } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-// ─────────────────────────────────────────────
-//  LOGOUT SPECIFIC SESSION
-// ─────────────────────────────────────────────
-const logoutSession = async (req, res) => {
-    try {
-        const { sessionId } = req.params;
-
-        await User.updateOne(
-            { _id: req.user.id },
-            { $pull: { sessions: { sessionId } } }
-        );
-
-        res.json({ success: true, message: "Session logged out" });
-    } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-// ─────────────────────────────────────────────
-//  LOGOUT ALL SESSIONS (except optionally current)
-// ─────────────────────────────────────────────
-const logoutAllSessions = async (req, res) => {
-    try {
-        const { keepCurrent } = req.body; // boolean
-
-        if (keepCurrent && req.user.sessionId) {
-            // Remove every session except the current one
-            await User.updateOne(
-                { _id: req.user.id },
-                {
-                    $pull: {
-                        sessions: { sessionId: { $ne: req.user.sessionId } },
-                    },
-                }
-            );
-        } else {
-            // Wipe all sessions
-            await User.updateOne(
-                { _id: req.user.id },
-                { $set: { sessions: [] } }
-            );
-        }
-
-        res.json({ success: true, message: "Sessions cleared" });
-    } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
     }
 };
 
@@ -663,8 +465,10 @@ const completePasswordReset = async (req, res) => {
             {
                 $set: {
                     password: passwordHash,
-                    sessions: [],
+                    passwordChangedAt: new Date(),
                 },
+
+                $inc: { tokenVersion: 1 },
 
                 $unset: {
                     passwordResetTokenHash: 1,
@@ -729,9 +533,6 @@ module.exports = {
     signup,
     login,
     getMe,
-    getSessions,
-    logoutSession,
-    logoutAllSessions,
     requestPasswordReset,
     completePasswordReset,
 };
