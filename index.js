@@ -17,6 +17,13 @@ const startServer = async () => {
     try {
         await mongoose.connect(process.env.MONGO_URI);
         console.log("DB Connected");
+        const { migrateLegacyAvatars } = require("./src/services/avatarStorage");
+        try {
+            const avatarMigration = await migrateLegacyAvatars();
+            console.log("Legacy avatar migration:", avatarMigration);
+        } catch (error) {
+            console.warn("Legacy avatar migration could not complete:", error.message);
+        }
 
         const sessionCleanup = await mongoose.connection.collection("users").updateMany(
             { sessions: { $exists: true } },

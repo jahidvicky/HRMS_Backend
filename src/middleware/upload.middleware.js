@@ -44,7 +44,16 @@ const createUpload = (folder = "uploads/misc/") => {
 // ─────────────────────────────────────────────
 // Pre-configured uploaders for each module
 // ─────────────────────────────────────────────
-const uploadAvatar = createUpload("uploads/avatars/");
+const uploadAvatar = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 2 * 1024 * 1024, files: 1 },
+    fileFilter: (req, file, cb) => {
+        if (["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.mimetype)) {
+            return cb(null, true);
+        }
+        cb(new Error("Only image files are allowed for profile photos"));
+    },
+});
 const uploadDailyReport = createUpload("uploads/daily-reports/");
 const uploadTicket = createUpload("uploads/tickets/");
 const uploadAssetsImage = createUpload("uploads/assets/");

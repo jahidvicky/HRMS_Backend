@@ -96,6 +96,7 @@ app.use((req, res, next) => {
 
 app.use(
     "/uploads/avatars",
+    require("./services/avatarStorage").serveAvatar,
     (req, res, next) => {
         if (/\.svg$/i.test(req.path)) return res.status(404).end();
         res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");

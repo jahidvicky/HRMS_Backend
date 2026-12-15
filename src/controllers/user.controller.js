@@ -845,7 +845,8 @@ const uploadAvatar = async (req, res) => {
             return res.status(400).json({ success: false, message: "No file uploaded" });
         }
 
-        const avatarUrl = `/uploads/avatars/${req.file.filename}`;
+        const { storeAvatar } = require("../services/avatarStorage");
+        const avatarUrl = await storeAvatar(req.user._id, req.file.buffer);
 
         const user = await User.findByIdAndUpdate(
             req.user._id,
@@ -856,7 +857,8 @@ const uploadAvatar = async (req, res) => {
         res.status(200).json({ success: true, avatarUrl, user });
 
     } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
+        res.status(error.status || (error.message?.includes("unsupported image") ? 400 : 500))
+            .json({ success: false, message: "Could not save the profile photo. Please use a valid image and try again." });
     }
 };
 
