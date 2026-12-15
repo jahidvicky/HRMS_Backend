@@ -7,14 +7,8 @@ const { sendMail } = require("../services/emailClient");
 const moment = require("moment-timezone");
 const { evaluateAttendance, getShiftConfig, updateShortLeaveBalance } = require("../utils/attendanceEvaluation");
 const attendanceService = require("../utils/attendanceService");
+const { verifyAttendanceAccess } = require("../utils/attendanceAccess");
 const isDev = process.env.NODE_ENV !== "production";
-
-// ─────────────────────────────────────────────
-//  OFFICE CONFIG
-// ─────────────────────────────────────────────
-const OFFICE_LAT = 28.615965009689685;
-const OFFICE_LNG = 77.37918363418639;
-const GEOFENCE_RADIUS = 50; // meters
 
 const MONTHLY_LATE_QUOTA = 3;
 const GRACE_MINUTES_BEFORE_SHIFT_END = 10;
@@ -31,32 +25,17 @@ const isWeekend = (date) => {
     return day === 0 || day === 6;
 };
 
-const toRad = (v) => (v * Math.PI) / 180;
-const getDistance = (lat1, lng1, lat2, lng2) => {
-    const R = 6371000;
-    const dLat = toRad(lat2 - lat1);
-    const dLng = toRad(lng2 - lng1);
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-};
-
 const punchIn = async (req, res) => {
     try {
         const userId = req.user._id;
         const { deviceId, wifiSSID, isOfflinePunch, offlineTimestamp, deviceUUID, productId, lat, lng, accuracy } = req.body || {};
+        if (isOfflinePunch) return res.status(403).json({
+            success: false, code: "OFFLINE_CORRECTION_REQUIRED",
+            message: "Offline timestamps require an attendance correction reviewed by HR.",
+        });
 
         const serverNow = moment().tz("Asia/Kolkata");
         let now = serverNow.clone();
-
-        if (isOfflinePunch) {
-            if (!offlineTimestamp) return res.status(400).json({ success: false, message: "Offline timestamp required" });
-            const parsedOfflineTime = moment.tz(offlineTimestamp, "Asia/Kolkata");
-            if (!parsedOfflineTime.isValid()) return res.status(400).json({ success: false, message: "Invalid offline timestamp" });
-            const diffMinutes = serverNow.diff(parsedOfflineTime, "minutes");
-            if (diffMinutes > 60) return res.status(400).json({ success: false, message: "Offline punch expired" });
-            if (diffMinutes < -60) return res.status(400).json({ success: false, message: "Future timestamp not allowed" });
-            now = parsedOfflineTime.clone();
-        }
 
         const nowDate = now.toDate();
         const todayStart = now.clone().startOf("day").toDate();
@@ -153,91 +132,13 @@ const punchIn = async (req, res) => {
             now2 >= new Date(wlc.startDate) &&
             now2 <= new Date(wlc.endDate);
 
-        let verifiedBy = "device";
-        let matchedDevice = null;
-
-        if (isOfflinePunch) {
-            verifiedBy = "offline";
-
-        } else {
-            // ── Primary: deviceToken verification ─────────────────────
-            const { deviceToken } = req.body || {};
-
-            const fullUser = await User.findById(userId)
-                .select("approvedDevices")
-                .lean();
-            if (deviceToken) {
-                matchedDevice = fullUser?.approvedDevices?.find(
-                    d => (d.deviceToken || "").trim() === (deviceToken || "").trim()
-                );
-            }
-
-            if (!matchedDevice && productId && deviceUUID) {
-                matchedDevice = fullUser?.approvedDevices?.find(
-                    d =>
-                        (d.productId || "").trim() === (productId || "").trim() &&
-                        (d.deviceUUID || "").trim() === (deviceUUID || "").trim()
-                );
-            }
-
-            if (!matchedDevice && deviceToken && !productId) {
-                return res.status(403).json({
-                    success: false,
-                    message: "Device token invalid or revoked. Please contact HR."
-                });
-            }
-
-            if (matchedDevice) {
-                await User.updateOne(
-                    {
-                        _id: userId,
-                        "approvedDevices.deviceToken": matchedDevice.deviceToken
-                    },
-                    {
-                        $set: {
-                            "approvedDevices.$.lastUsedAt": new Date()
-                        }
-                    }
-                );
-
-                verifiedBy = "device";
-
-            } else {
-
-                // ── Fallback: geofence verification ────────────────────
-
-                const hasCoords =
-                    typeof lat === "number" &&
-                    typeof lng === "number";
-
-                const distance = hasCoords
-                    ? getDistance(lat, lng, OFFICE_LAT, OFFICE_LNG)
-                    : null;
-
-                const withinGeofence =
-                    hasCoords &&
-                    distance <= GEOFENCE_RADIUS;
-
-                if (withinGeofence) {
-
-                    verifiedBy = "location";
-
-                } else {
-
-                    return res.status(403).json({
-                        success: false,
-                        code: "DEVICE_NOT_APPROVED",
-                        message:
-                            "Device not approved and you're not within office range. You can request approval from HR to punch in from this device.",
-                        device: {
-                            deviceUUID: deviceUUID || "",
-                            productId: productId || "",
-                        }
-                    });
-
-                }
-            }
-        }
+        const access = await verifyAttendanceAccess(userId, req.body?.deviceToken, req.ip, !!isOfflinePunch);
+        if (!access) return res.status(403).json({
+            success: false, code: "DEVICE_NOT_APPROVED",
+            message: "Use an approved desktop device or connect to the configured office network. Otherwise request device approval.",
+            device: { deviceUUID: deviceUUID || "", productId: productId || "" },
+        });
+        const { device: matchedDevice, verifiedBy } = access;
 
         const evalResult = await evaluateAttendance({
             userId,
@@ -333,19 +234,16 @@ const punchOut = async (req, res) => {
     try {
         const userId = req.user._id;
         const { isOfflinePunch, offlineTimestamp } = req.body || {};
+        if (isOfflinePunch) return res.status(403).json({
+            success: false, code: "OFFLINE_CORRECTION_REQUIRED",
+            message: "Offline timestamps require an attendance correction reviewed by HR.",
+        });
         const serverNow = moment().tz("Asia/Kolkata");
         let now = serverNow.clone();
 
-        if (isOfflinePunch) {
-            if (!offlineTimestamp) return res.status(400).json({ success: false, message: "Offline timestamp required" });
-            const parsedOfflineTime = moment.tz(offlineTimestamp, "Asia/Kolkata");
-            if (!parsedOfflineTime.isValid()) return res.status(400).json({ success: false, message: "Invalid offline timestamp" });
-            const diffMinutes = serverNow.diff(parsedOfflineTime, "minutes");
-            if (diffMinutes > 60) return res.status(400).json({ success: false, message: "Offline punch expired" });
-            if (diffMinutes < -60) return res.status(400).json({ success: false, message: "Future timestamp not allowed" });
-            now = parsedOfflineTime.clone();
+        if (!await verifyAttendanceAccess(userId, req.body?.deviceToken, req.ip, !!isOfflinePunch)) {
+            return res.status(403).json({ success: false, message: "Use an approved device or the office network to punch out." });
         }
-
         const nowDate = now.toDate();
         const todayString = now.clone().format("YYYY-MM-DD");
         const todayStart = now.clone().startOf("day").toDate();

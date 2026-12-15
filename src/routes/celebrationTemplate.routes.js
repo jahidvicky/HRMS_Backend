@@ -1,5 +1,7 @@
 const express = require("express");
 const router = express.Router();
+const protect = require("../middleware/auth.middleware");
+const allowRoles = require("../middleware/role.middleware");
 const {
     getAllTemplates,
     getTemplate,
@@ -8,13 +10,11 @@ const {
     deleteTemplate,
 } = require("../controllers/celebrationTemplate.controller");
 
-// Add your auth middleware here if needed, e.g.:
-// const { protect } = require("../middleware/auth");
-
+router.use(protect);
 router.get("/", getAllTemplates);
 router.get("/:id", getTemplate);
-router.post("/create", createTemplate);
-router.put("/update/:id", updateTemplate);
-router.delete("/delete/:id", deleteTemplate);
+router.post("/create", allowRoles("hr", "manager", "superadmin"), createTemplate);
+router.put("/update/:id", allowRoles("hr", "manager", "superadmin"), updateTemplate);
+router.delete("/delete/:id", allowRoles("hr", "manager", "superadmin"), deleteTemplate);
 
 module.exports = router;

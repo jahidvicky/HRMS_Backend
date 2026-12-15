@@ -273,7 +273,7 @@ const applyLeave = async (req, res) => {
                 $or: [{ fromDate: { $lte: to }, toDate: { $gte: from } }],
             }),
             User.findById(userId)
-                .select("role designation department")
+                .select("role designation department reportingTo")
         ]);
 
         if (overlap) {
@@ -283,7 +283,11 @@ const applyLeave = async (req, res) => {
             });
         }
 
+        const assignedTL = requestingUser.reportingTo && await User.exists({
+            _id: requestingUser.reportingTo, role: "tl", status: "active", isDeleted: { $ne: true },
+        });
         const skipTL =
+            !assignedTL ||
             requestingUser.role === "tl" ||
             requestingUser.designation === "Business Development Manager" ||
             requestingUser.designation === "Business Development Executive";
@@ -405,12 +409,10 @@ const getAllLeaves = async (req, res) => {
         const filter = {};
         if (status) filter.status = status;
 
-        // ── TL sees only their own department's leaves ──
+        // A missing department must never expose the entire leave list.
         if (requestingUser.role === "tl") {
-            const tlUser = await User.findById(requestingUser._id).select("department");
-            if (tlUser?.department) {
-                filter.userDepartment = tlUser.department;
-            }
+            const reports = await User.find({ reportingTo: requestingUser._id, role: "employee" }).select("_id").lean();
+            filter.user = { $in: reports.map((report) => report._id) };
         }
 
         let query = Leave.find(filter)
@@ -447,16 +449,13 @@ const approveByTL = async (req, res) => {
             return res.status(404).json({ success: false, message: "Leave not found" });
         }
 
-        // ── TL can only act on their own department's leaves ──
-        const tlUser = await User.findById(req.user._id).select("department");
-        if (
-            tlUser?.department &&
-            leave.userDepartment &&
-            tlUser.department !== leave.userDepartment
-        ) {
+        const report = leave.user && await User.exists({
+            _id: leave.user._id, reportingTo: req.user._id, role: "employee",
+        });
+        if (!report) {
             return res.status(403).json({
                 success: false,
-                message: "You can only approve leaves from your own department",
+                message: "You can only review leave for your assigned employees",
             });
         }
 
@@ -620,9 +619,12 @@ const approveByHR = async (req, res) => {
 
         // ── Skip TL check if leave was marked to skip TL approval ──
         if (!leave.skipTLApproval && leave.tlApproval.status !== "approved") {
-            return res.status(400).json({
-                success: false,
-                message: "TL approval is required before HR can act on this leave",
+            const applicant = await User.findById(leave.user?._id || leave.user).select("reportingTo").lean();
+            const activeTL = applicant?.reportingTo && await User.exists({
+                _id: applicant.reportingTo, role: "tl", status: "active", isDeleted: { $ne: true },
+            });
+            if (!applicant || activeTL) return res.status(400).json({
+                success: false, message: "TL approval is required before HR can act on this leave",
             });
         }
 
@@ -775,8 +777,11 @@ const updatePendingLeave = async (req, res) => {
             halfDaySession: duration === "half-day" ? (halfDaySession || null) : null,
             reason: String(reason).trim(),
         };
-        const submitter = await User.findById(req.user._id).select("role designation").lean();
-        const skipTL = submitter?.role === "tl" || [
+        const submitter = await User.findById(req.user._id).select("role designation reportingTo").lean();
+        const assignedTL = submitter?.reportingTo && await User.exists({
+            _id: submitter.reportingTo, role: "tl", status: "active", isDeleted: { $ne: true },
+        });
+        const skipTL = !assignedTL || submitter?.role === "tl" || [
             "Business Development Manager",
             "Business Development Executive",
         ].includes(submitter?.designation);

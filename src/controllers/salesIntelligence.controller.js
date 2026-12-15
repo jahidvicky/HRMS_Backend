@@ -1,5 +1,6 @@
 const LeadIntelligence = require("../models/leadIntelligence.model");
 const { pythonClient } = require("../middleware/pythonProxy");
+const PYTHON_URL = process.env.PYTHON_SERVICE_URL || "http://localhost:8000";
 
 // ─── Helper: follow-up schedule ───────────────────────────────────────────────
 const buildFollowUpSchedule = (startDate = new Date()) => {
@@ -332,8 +333,8 @@ exports.generateEmail = async (req, res) => {
         let generatedBy = "template";
 
         try {
-            const response = await axios.post(
-                `${PYTHON_URL}/api/generate-email`,
+            const response = await pythonClient.post(
+                "/api/generate-email",
                 {
                     company_name: lead.companyName,
                     website: lead.website,
@@ -477,8 +478,8 @@ exports.generateProposal = async (req, res) => {
             prepared_for = "",
         } = req.body;
 
-        const response = await axios.post(
-            `${PYTHON_URL}/api/generate-proposal`,
+        const response = await pythonClient.post(
+            "/api/generate-proposal",
             {
                 company_name: lead.companyName,
                 email: lead.clientEmail,

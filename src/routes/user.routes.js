@@ -3,6 +3,7 @@ const router = express.Router();
 
 const protect = require("../middleware/auth.middleware");
 const allowRoles = require("../middleware/role.middleware");
+const { requireManageableUser } = require("../utils/accountAccess");
 const {
     uploadAvatar: uploadAvatarMiddleware,
     uploadDocuments: uploadDocumentsMiddleware,
@@ -110,6 +111,7 @@ router.put(
     "/update/:id",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     updateUser
 );
 
@@ -117,6 +119,7 @@ router.delete(
     "/delete/:id",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     deleteUser
 );
 
@@ -124,6 +127,7 @@ router.put(
     "/update-status/:id",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     updateUserStatus
 );
 
@@ -133,6 +137,7 @@ router.get(
     "/:id/government-id",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     getGovernmentId
 );
 
@@ -140,6 +145,7 @@ router.put(
     "/:id/government-id",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     updateGovernmentId
 );
 
@@ -147,6 +153,7 @@ router.get(
     "/:id/bank-details",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     getBankDetails
 );
 
@@ -154,6 +161,7 @@ router.put(
     "/:id/bank-details",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     updateBankDetails
 );
 
@@ -162,12 +170,14 @@ router.get(
     "/:id/documents",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     getEmployeeDocuments
 );
 router.post(
     "/:id/documents/:type",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     uploadDocumentsMiddleware.single("document"),
     uploadEmployeeDocument
 );
@@ -177,6 +187,7 @@ router.put(
     "/:id/documents/other/:otherId/verify",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     verifyEmployeeDocument
 );
 
@@ -184,6 +195,7 @@ router.put(
     "/:id/documents/:type/verify",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     verifyEmployeeDocument
 );
 
@@ -193,6 +205,7 @@ router.put(
     "/:id/shift",
     protect,
     allowRoles("hr", "manager", "superadmin"),
+    requireManageableUser(),
     updateEmployeeShift
 );
 
@@ -232,8 +245,8 @@ router.get(
 )
 
 
-router.post("/:id/salary-increment", protect, allowRoles("hr", "manager", "superadmin"), recordSalaryIncrement);
-router.get("/:id/salary-history", protect, allowRoles("hr", "manager", "superadmin"), getSalaryHistory);
-router.get("/:id/increment-stats", protect, allowRoles("hr", "manager", "superadmin"), getIncrementStats);
+router.post("/:id/salary-increment", protect, allowRoles("hr", "manager", "superadmin"), requireManageableUser(), recordSalaryIncrement);
+router.get("/:id/salary-history", protect, allowRoles("hr", "manager", "superadmin"), requireManageableUser(), getSalaryHistory);
+router.get("/:id/increment-stats", protect, allowRoles("hr", "manager", "superadmin"), requireManageableUser(), getIncrementStats);
 
 module.exports = router;

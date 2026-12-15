@@ -1,7 +1,6 @@
 // websiteAnalysis.controller.js — Day 18 update
-const axios = require("axios");
+const { pythonClient } = require("../middleware/pythonProxy");
 const LeadIntelligence = require("../models/leadIntelligence.model");
-const PYTHON_URL = process.env.PYTHON_SERVICE_URL || "http://localhost:8000";
 
 exports.analyzeWebsite = async (req, res) => {
     try {
@@ -9,8 +8,8 @@ exports.analyzeWebsite = async (req, res) => {
         if (!lead) return res.status(404).json({ success: false, message: "Lead not found" });
         if (!lead.website) return res.status(400).json({ success: false, message: "Lead has no website URL" });
 
-        const pyResp = await axios.post(
-            `${PYTHON_URL}/api/analyze-website`,
+        const pyResp = await pythonClient.post(
+            "/api/analyze-website",
             { url: lead.website, company_name: lead.companyName, lead_id: lead._id.toString() },
             { timeout: 30000 }
         );
@@ -81,8 +80,8 @@ exports.getTalkingPoints = async (req, res) => {
         if (!lead.websiteAnalysis?.lastAnalyzed) {
             return res.status(400).json({ success: false, message: "Run analyze-website first." });
         }
-        const pyResp = await axios.post(
-            `${PYTHON_URL}/api/talking-points`,
+        const pyResp = await pythonClient.post(
+            "/api/talking-points",
             {
                 company_name: lead.companyName,
                 website_analysis: {

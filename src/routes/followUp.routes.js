@@ -3,6 +3,7 @@
 const express = require("express");
 const router = express.Router();
 const protect = require("../middleware/auth.middleware");
+const salesIntelligenceAccess = require("../middleware/salesIntelligenceAccess.middleware");
 const {
     getFollowUps,
     completeFollowUp,
@@ -11,7 +12,7 @@ const {
     getFollowUpStats,
 } = require("../controllers/followUp.controller");
 
-router.use(protect);
+router.use(protect, salesIntelligenceAccess);
 
 // ── Follow-up dashboard ───────────────────────────────────────────────────────
 router.get("/", getFollowUps);

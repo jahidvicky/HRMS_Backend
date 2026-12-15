@@ -4,6 +4,17 @@ const { createNotification, broadcastNotification } = require("./notification.co
 const { makePrivateFileUrl } = require("../utils/privateFiles");
 const { notifyHelpdeskTicketForReview } = require("../services/emailNotify");
 const { sendRequestEmailToReviewers } = require("../services/requestEmailNotifications");
+const { isDirectReport } = require("../utils/accountAccess");
+
+const canAccessTicket = async (actor, ticket) => {
+    if (["hr", "manager", "superadmin"].includes(actor.role)) return true;
+    const ownerId = ticket.user?._id || ticket.user;
+    const assignedId = ticket.assignedTo?._id || ticket.assignedTo;
+    if (ownerId?.toString() === actor._id.toString()) return true;
+    if (actor.role !== "tl") return false;
+    if (assignedId?.toString() === actor._id.toString()) return true;
+    return Boolean(ownerId && await isDirectReport(actor._id, ownerId));
+};
 
 const secureTicket = (ticket, userId) => {
     const result = ticket?.toObject ? ticket.toObject() : { ...ticket };
@@ -152,11 +163,7 @@ const getSingleTicket = async (req, res) => {
             });
         }
 
-        // Employee can only view their own ticket
-        if (
-            req.user.role === "employee" &&
-            ticket.user._id.toString() !== req.user._id.toString()
-        ) {
+        if (!await canAccessTicket(req.user, ticket)) {
             return res.status(403).json({
                 success: false,
                 message: "Access denied",
@@ -190,11 +197,7 @@ const addReply = async (req, res) => {
             });
         }
 
-        // Employee can only reply to their own ticket
-        if (
-            req.user.role === "employee" &&
-            ticket.user.toString() !== req.user._id.toString()
-        ) {
+        if (!await canAccessTicket(req.user, ticket)) {
             return res.status(403).json({
                 success: false,
                 message: "Access denied",

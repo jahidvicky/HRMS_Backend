@@ -36,6 +36,19 @@ const visibleToUser = (userRole, userId) => ({
     ],
 });
 
+const isAnnouncementManager = (role) => ["hr", "manager", "superadmin"].includes(role);
+const announcementAccess = (req) => isAnnouncementManager(req.user.role)
+    ? { _id: req.params.id }
+    : {
+        _id: req.params.id,
+        $and: [
+            visibleToUser(req.user.role, req.user._id),
+            { $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] },
+            ...(req.user.role === "employee" && req.user.joiningDate
+                ? [{ createdAt: { $gte: req.user.joiningDate } }] : []),
+        ],
+    };
+
 // ─── CREATE (HR / Manager) ───────────────────────────────────────────────────
 const createAnnouncement = async (req, res) => {
     try {
@@ -230,7 +243,7 @@ const getAllAnnouncementsHR = async (req, res) => {
 // ─── GET SINGLE ──────────────────────────────────────────────────────────────
 const getSingleAnnouncement = async (req, res) => {
     try {
-        const announcement = await Announcement.findById(req.params.id)
+        const announcement = await Announcement.findOne(announcementAccess(req))
             .populate("createdBy", "name email role")
             .populate("readBy", "name email role");
 
@@ -239,6 +252,13 @@ const getSingleAnnouncement = async (req, res) => {
                 success: false,
                 message: "Announcement not found",
             });
+        }
+
+        if (!isAnnouncementManager(req.user.role)) {
+            const publicAnnouncement = announcement.toObject();
+            delete publicAnnouncement.readBy;
+            delete publicAnnouncement.targetUsers;
+            return res.json({ success: true, announcement: publicAnnouncement });
         }
 
         // Recipients are computed the same way as when the announcement was sent
@@ -287,7 +307,7 @@ const getSingleAnnouncement = async (req, res) => {
 // ─── MARK AS READ ────────────────────────────────────────────────────────────
 const markAsRead = async (req, res) => {
     try {
-        const announcement = await Announcement.findById(req.params.id);
+        const announcement = await Announcement.findOne(announcementAccess(req));
 
         if (!announcement) {
             return res.status(404).json({

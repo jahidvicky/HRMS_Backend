@@ -3,6 +3,8 @@ const express = require("express");
 const cors = require("cors");
 const http = require("http");
 const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
+const User = require("./models/user.model");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 
@@ -69,7 +71,7 @@ app.use("/api/auth/signup", authLimiter);
 if (isProd) {
     app.set("trust proxy", "127.0.0.1");
 } else {
-    app.set("trust proxy", true);
+    app.set("trust proxy", "loopback");
 }
 
 // 🔧 Middleware
@@ -120,18 +122,27 @@ const io = new Server(server, {
 });
 
 // 🔐 SOCKET AUTH
-io.use((socket, next) => {
+io.use(async (socket, next) => {
     try {
         const token = socket.handshake.auth?.token;
         if (!token) return next(new Error("Unauthorized: No token"));
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        socket.user = decoded;
+        const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
+        if (!decoded.id) return next(new Error("Unauthorized: Invalid token"));
+        const user = await User.findById(decoded.id).select("role status isDeleted +tokenVersion +passwordChangedAt");
+        if (!user || user.status !== "active" || user.isDeleted ||
+            (decoded.tokenVersion !== undefined && decoded.tokenVersion !== user.tokenVersion) ||
+            (user.passwordChangedAt && decoded.iat * 1000 < user.passwordChangedAt.getTime())) {
+            return next(new Error("Unauthorized: Account unavailable"));
+        }
+        socket.user = { id: user._id.toString(), role: user.role };
         next();
     } catch (err) {
         next(new Error("Unauthorized: Invalid token"));
     }
 });
 
+// Stream IDs are issued by the server and bound to both endpoints.
+const activeStreams = new Map();
 io.on("connection", (socket) => {
     const uid = socket.user?.id || socket.user?._id || socket.user?.userId;
     if (uid) {
@@ -166,27 +177,53 @@ io.on("connection", (socket) => {
         }
     });
 
-    socket.on("stream:request", ({ targetUserId }) => {
+    socket.on("stream:request", (data) => {
+        const targetUserId = data?.targetUserId;
         if (!allowedRoles.includes(socket.user?.role)) {
             return socket.emit("error", { message: "Unauthorized: Stream request denied" });
         }
-        const streamId = `${targetUserId}_${Date.now()}`;
+        if (typeof targetUserId !== "string" || !/^[a-f\d]{24}$/i.test(targetUserId)) return;
+        // A target can have one stream at a time; repeated clicks reuse it.
+        for (const [streamId, stream] of activeStreams) {
+            if (stream.targetUserId !== targetUserId) continue;
+            if (stream.requesterSocketId === socket.id) socket.emit("stream:started", { streamId, targetUserId });
+            else socket.emit("error", { message: "A stream is already active for this user" });
+            return;
+        }
+        if (activeStreams.size >= 100) return socket.emit("error", { message: "Stream limit reached" });
+        const streamId = crypto.randomUUID();
+        activeStreams.set(streamId, { targetUserId, requesterSocketId: socket.id });
         io.to(`user_${targetUserId}`).emit("stream:start", { streamId });
         socket.emit("stream:started", { streamId, targetUserId });
     });
 
-    socket.on("stream:stop_request", ({ targetUserId }) => {
+    socket.on("stream:stop_request", (data) => {
+        const targetUserId = data?.targetUserId;
         if (!allowedRoles.includes(socket.user?.role)) return;
-        io.to(`user_${targetUserId}`).emit("stream:stop");
+        let stopped = false;
+        for (const [streamId, stream] of activeStreams) {
+            if (stream.targetUserId === targetUserId && stream.requesterSocketId === socket.id) {
+                activeStreams.delete(streamId);
+                stopped = true;
+            }
+        }
+        if (stopped) io.to(`user_${targetUserId}`).emit("stream:stop");
     });
 
     socket.on("stream:frame", (data) => {
-        if (socket.user) {
-            io.to("hr_room").emit("stream:frame", data);
-        }
+        const stream = activeStreams.get(data?.streamId);
+        if (!stream || stream.targetUserId !== socket.user.id) return;
+        io.to(stream.requesterSocketId).emit("stream:frame", data);
     });
 
-    socket.on("disconnect", () => { });
+    socket.on("disconnect", () => {
+        for (const [streamId, stream] of activeStreams) {
+            if (stream.requesterSocketId === socket.id) {
+                activeStreams.delete(streamId);
+                io.to(`user_${stream.targetUserId}`).emit("stream:stop");
+            }
+        }
+    });
 });
 
 app.set("io", io);

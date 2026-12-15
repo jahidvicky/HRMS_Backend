@@ -11,6 +11,7 @@ const getAllRequests = async (req, res) => {
         if (status && status !== "all") filter.status = status;
 
         const requests = await DeviceApproval.find(filter)
+            .select("-deviceToken")
             .populate("user", "name email employeeId role department status")
             .populate("actionBy", "name email")
             .sort({ createdAt: -1 })
@@ -32,24 +33,6 @@ const requestDeviceApproval = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: "Could not read this device's identity. Please try again from the desktop app.",
-            });
-        }
-
-        // Already approved for this exact device?
-        const alreadyApproved = await User.findOne({
-            _id: userId,
-            approvedDevices: {
-                $elemMatch: {
-                    deviceUUID: deviceUUID || "",
-                    productId: productId || "",
-                },
-            },
-        }).select("_id");
-
-        if (alreadyApproved) {
-            return res.status(400).json({
-                success: false,
-                message: "This device is already approved. Try punching in again.",
             });
         }
 
@@ -80,6 +63,7 @@ const requestDeviceApproval = async (req, res) => {
             ipAddress: clientIP,
             reason: reason || "",
             status: "pending",
+            deviceToken: `dt_${uuidv4().replace(/-/g, "")}`,
         });
 
         const io = req.app.get("io");
@@ -95,7 +79,8 @@ const requestDeviceApproval = async (req, res) => {
         res.status(201).json({
             success: true,
             message: "Request sent to HR. You'll be able to punch in once it's approved.",
-            approval,
+            approval: { _id: approval._id, status: approval.status },
+            deviceToken: approval.deviceToken,
         });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
@@ -106,6 +91,7 @@ const requestDeviceApproval = async (req, res) => {
 const getMyDeviceRequests = async (req, res) => {
     try {
         const requests = await DeviceApproval.find({ user: req.user._id })
+            .select("-deviceToken")
             .sort({ createdAt: -1 })
             .lean();
         res.status(200).json({ success: true, requests });
@@ -128,8 +114,11 @@ const approveDevice = async (req, res) => {
             return res.status(400).json({ success: false, message: "Request already actioned" });
         }
 
-        // Generate unique device token
-        const deviceToken = `dt_${uuidv4().replace(/-/g, "")}`;
+        // The requester already holds this token. It becomes valid only on approval.
+        const deviceToken = approval.deviceToken;
+        if (!deviceToken) return res.status(400).json({
+            success: false, message: "This older request must be rejected and submitted again.",
+        });
 
         // Update approval record
         approval.status = "approved";
@@ -156,10 +145,9 @@ const approveDevice = async (req, res) => {
             }
         });
 
-        // Notify employee with deviceToken so Electron can store it
+        // Notify the employee without broadcasting device credentials.
         const io = req.app.get("io");
         io.to(`user_${approval.user._id}`).emit("device:approved", {
-            deviceToken,
             approvalId: approval._id,
             message: "Your device has been approved. You can now punch in.",
         });
@@ -171,13 +159,12 @@ const approveDevice = async (req, res) => {
             "Device Approved",
             `Your device has been approved by ${req.user.name}`,
             "device_approval",
-            { approvalId: approval._id, deviceToken }
+            { approvalId: approval._id }
         );
 
         res.status(200).json({
             success: true,
             message: "Device approved",
-            deviceToken,
         });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
@@ -230,11 +217,15 @@ const rejectDevice = async (req, res) => {
 // ── REVOKE an approved device ─────────────────────────────────────────
 const revokeDevice = async (req, res) => {
     try {
-        const { userId, deviceToken } = req.body;
-
-        await User.findByIdAndUpdate(userId, {
-            $pull: { approvedDevices: { deviceToken } }
-        });
+        const { userId, approvalId } = req.body;
+        const approval = await DeviceApproval.findOne({ _id: approvalId, user: userId, status: "approved" });
+        if (!approval?.deviceToken) return res.status(404).json({ success: false, message: "Approved device not found" });
+        await User.findByIdAndUpdate(userId, { $pull: { approvedDevices: { deviceToken: approval.deviceToken } } });
+        approval.status = "rejected";
+        approval.reason = "Device access revoked";
+        approval.actionBy = req.user._id;
+        approval.actionAt = new Date();
+        await approval.save();
 
         res.status(200).json({ success: true, message: "Device revoked" });
     } catch (error) {
@@ -254,7 +245,8 @@ const getEmployeeDevices = async (req, res) => {
             return res.status(404).json({ success: false, message: "User not found" });
         }
 
-        res.status(200).json({ success: true, devices: user.approvedDevices });
+        const devices = user.approvedDevices.map(({ deviceToken, ...device }) => device);
+        res.status(200).json({ success: true, devices });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
     }

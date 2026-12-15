@@ -206,9 +206,20 @@ exports.getMyPolicies = async (req, res) => {
 // ── EMPLOYEE: get single policy (full content) ─────────────────
 exports.getPolicyById = async (req, res) => {
     try {
-        const policy = await Policy.findById(req.params.policyId)
+        const manager = ["hr", "manager", "superadmin"].includes(req.user.role);
+        const filter = { _id: req.params.policyId };
+        if (!manager) Object.assign(filter, { status: "published", assignedTo: req.user._id });
+        const policy = await Policy.findOne(filter)
             .populate("createdBy", "name");
         if (!policy) return res.status(404).json({ success: false, message: "Not found" });
+        if (!manager) {
+            const ownPolicy = policy.toObject();
+            ownPolicy.acknowledgements = ownPolicy.acknowledgements.filter(
+                (entry) => entry.employee.toString() === req.user._id.toString()
+            );
+            delete ownPolicy.assignedTo;
+            return res.json({ success: true, policy: ownPolicy });
+        }
         res.json({ success: true, policy });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
@@ -220,10 +231,13 @@ exports.acknowledgePolicies = async (req, res) => {
     try {
         const userId = req.user.id;
         const { policyIds } = req.body;   // array of IDs
+        if (!Array.isArray(policyIds) || !policyIds.length || policyIds.length > 100) {
+            return res.status(400).json({ success: false, message: "Provide a valid list of policy IDs" });
+        }
 
         await Promise.all(policyIds.map(async (policyId) => {
             await Policy.updateOne(
-                { _id: policyId, "acknowledgements.employee": userId },
+                { _id: policyId, status: "published", assignedTo: userId, "acknowledgements.employee": userId },
                 {
                     $set: {
                         "acknowledgements.$.status": "acknowledged",

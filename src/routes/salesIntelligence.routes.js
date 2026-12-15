@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const protect = require("../middleware/auth.middleware");
+const salesIntelligenceAccess = require("../middleware/salesIntelligenceAccess.middleware");
 const {
     getLeads, getLeadById, createLead,
     generateLeads, updateLead, deleteLead, getStats,
@@ -11,7 +12,7 @@ const {
 const { analyzeWebsite, getWebsiteAnalysis, getTalkingPoints } = require("../controllers/websiteAnalysis.controller");
 const { getDashboardStats } = require("../controllers/dashboardStats.controller");
 
-router.use(protect);
+router.use(protect, salesIntelligenceAccess);
 
 // ── Stats ─────────────────────────────────────────────────────────────────────
 router.get("/stats", getStats);

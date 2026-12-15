@@ -11,6 +11,18 @@ const {
 } = require("../services/emailNotify");
 const { makePrivateFileUrl } = require("../utils/privateFiles");
 const { canChangeRole } = require("../utils/securityRules");
+const { canManageRole } = require("../utils/accountAccess");
+
+const directoryFields = new Set([
+    "_id", "name", "email", "employeeId", "role", "department", "designation",
+    "status", "avatar", "reportingTo", "joiningDate", "shift",
+]);
+const restrictDirectoryEntry = (entry, actor) => {
+    if (actor.role === "tl" || !canManageRole(actor.role, entry.role)) {
+        return Object.fromEntries(Object.entries(entry).filter(([key]) => directoryFields.has(key)));
+    }
+    return entry;
+};
 
 const isProd =
     process.env.NODE_ENV === "production";
@@ -229,14 +241,21 @@ const getAllUsers = async (req, res) => {
             }
         }
 
-        const users = await User.find(filter).select("-password");
+        const query = User.find(filter);
+        // Team leaders need directory fields, not bank, ID or device credentials.
+        if (req.user.role === "tl") {
+            query.select("name email employeeId role department designation status avatar reportingTo joiningDate shift");
+        } else {
+            query.select("-password");
+        }
+        const users = await query;
 
         const safeUsers = users.map(user => {
-            const u = user.toObject();
+            const u = user.toJSON();
             if (!["hr", "manager", "superadmin"].includes(req.user.role)) {
                 delete u.salary;
             }
-            return u;
+            return restrictDirectoryEntry(u, req.user);
         });
 
         res.status(200).json({
@@ -371,19 +390,30 @@ const assignTeamToTL = async (req, res) => {
 // ─────────────────────────────────────────────
 const getSingleUser = async (req, res) => {
     try {
-        const user = await User.findById(req.params.id).select("-password");
+        const query = User.findById(req.params.id);
+        if (req.user.role === "tl") {
+            query.select("name email employeeId role department designation status avatar reportingTo joiningDate shift");
+        } else {
+            query.select("-password");
+        }
+        const user = await query;
 
         if (!user) {
             return res.status(404).json({ success: false, message: "User not found" });
         }
 
-        let userData = user.toObject();
+        if (req.user.role === "tl" && user._id.toString() !== req.user._id.toString() &&
+            user.reportingTo?.toString() !== req.user._id.toString()) {
+            return res.status(403).json({ success: false, message: "Access denied" });
+        }
+
+        let userData = user.toJSON();
 
         if (!["hr", "manager", "superadmin"].includes(req.user.role)) {
             delete userData.salary;
         }
 
-        res.status(200).json({ success: true, user: userData });
+        res.status(200).json({ success: true, user: restrictDirectoryEntry(userData, req.user) });
 
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
@@ -459,6 +489,9 @@ const updateUser = async (req, res) => {
         const targetId = req.params.id;
         const target = await User.findById(targetId).select("role");
         if (!target) return res.status(404).json({ success: false, message: "User not found" });
+        if (!canManageRole(req.user.role, target.role)) {
+            return res.status(403).json({ success: false, message: "Cannot update this account" });
+        }
 
         const allowedFields = ["name", "email", "phone", "department", "designation", "joiningDate", "status", "reportingTo", "salary", "shift", "employmentType", "noticePeriod", "probationEndDate"];
         const flatUpdates = {};
@@ -500,8 +533,8 @@ const updateUser = async (req, res) => {
             }
         }
 
-        const user = await User.findByIdAndUpdate(
-            req.params.id,
+        const user = await User.findOneAndUpdate(
+            { _id: req.params.id, role: target.role },
             { $set: flatUpdates },
             { new: true, runValidators: true }
         ).select("-password");
@@ -1341,10 +1374,14 @@ const bulkUpdateShift = async (req, res) => {
             });
         }
 
-        // Fetch affected users BEFORE updating — exclude the HR making the change
+        const roles = ["employee", "tl", "hr", "manager", "superadmin"]
+            .filter(role => canManageRole(req.user.role, role));
+        filter.role = { $in: roles };
+        // Use the same authorization filter for both notification and update.
+        if (Array.isArray(employeeIds)) filter._id = { $in: employeeIds, $ne: req.user._id };
+        else filter._id = { $ne: req.user._id };
         const affectedUsers = await User.find({
             ...filter,
-            _id: { $ne: req.user._id },
         }).select("name email").lean();
 
         const result = await User.updateMany(filter, { $set: { shift: mergedShift } });
@@ -1410,6 +1447,9 @@ const bulkUpdateShift = async (req, res) => {
 
 const getLeaveBalance = async (req, res) => {
     try {
+        if (req.user.role === "tl" && !await User.exists({
+            _id: req.params.id, reportingTo: req.user._id, role: "employee",
+        })) return res.status(403).json({ success: false, message: "Access denied" });
         const user = await User.findById(req.params.id)
             .select("name employeeId leaveBalance");
 
@@ -1459,10 +1499,14 @@ const manageShiftReminder = async (req, res) => {
 // ─────────────────────────────────────────────
 const getArchivedEmployees = async (req, res) => {
     try {
+        const roles = ["employee", "tl", "hr", "manager", "superadmin"].filter(
+            role => canManageRole(req.user.role, role)
+        );
         const users = await User.find({
             status: "inactive",
+            role: { $in: roles },
             isDeleted: { $ne: true }
-        }).select("-password").lean();
+        }).select("_id name email employeeId role department designation status avatar").lean();
 
         res.status(200).json({ success: true, users });
     } catch (error) {
@@ -1476,12 +1520,16 @@ const getArchivedEmployees = async (req, res) => {
 // ─────────────────────────────────────────────
 const getTerminatedEmployees = async (req, res) => {
     try {
+        const roles = ["employee", "tl", "hr", "manager", "superadmin"].filter(
+            role => canManageRole(req.user.role, role)
+        );
         const users = await User.find({
+            role: { $in: roles },
             $or: [
                 { status: "terminated" },
                 { isDeleted: true }
             ]
-        }).select("-password").lean();
+        }).select("_id name email employeeId role department designation status avatar").lean();
 
         res.status(200).json({ success: true, users });
     } catch (error) {
@@ -1500,8 +1548,18 @@ const getEmployeeHistory = async (req, res) => {
 
         const userId = req.params.id;
 
+        if (req.user.role === "tl" && !await User.exists({ _id: userId, reportingTo: req.user._id })) {
+            return res.status(403).json({ success: false, message: "Access denied" });
+        }
+
+        const target = await User.findById(userId).select("role").lean();
+        if (!target) return res.status(404).json({ success: false, message: "Employee not found" });
+        if (req.user.role !== "tl" && !canManageRole(req.user.role, target.role) &&
+            userId !== req.user._id.toString()) {
+            return res.status(403).json({ success: false, message: "Access denied" });
+        }
         const [user, attendance, leaves] = await Promise.all([
-            User.findById(userId).select("-password").lean(),
+            User.findById(userId).select("name email employeeId role department designation status avatar reportingTo joiningDate shift").lean(),
             Attendance.find({ user: userId }).sort({ date: -1 }).lean(),
             Leave.find({ user: userId }).sort({ createdAt: -1 }).lean(),
         ]);
