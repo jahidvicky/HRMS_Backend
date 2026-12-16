@@ -112,16 +112,8 @@ const punchIn = async (req, res) => {
 
         const clientIP = (req.socket?.remoteAddress || "").replace(/^::ffff:/, "");
 
-        // ── Mobile Block ──────────────────────────────────────────────
         const ua = req.headers["user-agent"] || "";
-        const clientType = req.headers["x-client-type"] || "";
         const isMobile = /android|iphone|ipad|ipod|opera mini|iemobile|mobile/i.test(ua);
-        if (isMobile && clientType !== "electron") {
-            return res.status(403).json({
-                success: false,
-                message: "Attendance from mobile devices is not allowed"
-            });
-        }
 
         // ── WFH Detection ─────────────────────────────────────────────
         const now2 = new Date();
@@ -132,10 +124,15 @@ const punchIn = async (req, res) => {
             now2 >= new Date(wlc.startDate) &&
             now2 <= new Date(wlc.endDate);
 
-        const access = await verifyAttendanceAccess(userId, req.body?.deviceToken, req.ip, !!isOfflinePunch);
+        const access = await verifyAttendanceAccess(userId, req.body?.deviceToken, req.ip, !!isOfflinePunch, {
+            location: { lat, lng, accuracy },
+            allowMobileLocation: isMobile,
+        });
         if (!access) return res.status(403).json({
             success: false, code: "DEVICE_NOT_APPROVED",
-            message: "Use an approved desktop device or connect to the configured office network. Otherwise request device approval.",
+            message: isMobile
+                ? "Allow precise location and punch in within 150 m of the office, or connect to the configured office Wi-Fi."
+                : "Use an approved desktop device or connect to the configured office network. Otherwise request device approval.",
             device: { deviceUUID: deviceUUID || "", productId: productId || "" },
         });
         const { device: matchedDevice, verifiedBy } = access;
@@ -241,8 +238,16 @@ const punchOut = async (req, res) => {
         const serverNow = moment().tz("Asia/Kolkata");
         let now = serverNow.clone();
 
-        if (!await verifyAttendanceAccess(userId, req.body?.deviceToken, req.ip, !!isOfflinePunch)) {
-            return res.status(403).json({ success: false, message: "Use an approved device or the office network to punch out." });
+        const userAgent = req.headers["user-agent"] || "";
+        const isMobile = /android|iphone|ipad|ipod|opera mini|iemobile|mobile/i.test(userAgent);
+        const { lat, lng, accuracy } = req.body || {};
+        if (!await verifyAttendanceAccess(userId, req.body?.deviceToken, req.ip, !!isOfflinePunch, {
+            location: { lat, lng, accuracy },
+            allowMobileLocation: isMobile,
+        })) {
+            return res.status(403).json({ success: false, code: "DEVICE_NOT_APPROVED", message: isMobile
+                ? "Allow precise location and punch out within 150 m of the office, or connect to the configured office Wi-Fi."
+                : "Use an approved device or the office network to punch out." });
         }
         const nowDate = now.toDate();
         const todayString = now.clone().format("YYYY-MM-DD");

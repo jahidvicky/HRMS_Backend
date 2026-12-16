@@ -74,7 +74,7 @@ const createUserByHR = async (req, res) => {
         const {
             name, email, password, role,
             monthlySalary, department, designation,
-            phone,
+            phone, dob, maritalStatus, nationality,
             reportingTo,   // ← NEW: TL's _id to assign this employee to a team
         } = req.body;
 
@@ -161,6 +161,9 @@ const createUserByHR = async (req, res) => {
             name,
             email,
             phone: phone || "",
+            ...(dob ? { dob } : {}),
+            ...(maritalStatus ? { maritalStatus } : {}),
+            ...(nationality ? { nationality } : {}),
             password: hashedPassword,
             employeeId,
             role: role || "employee",
@@ -493,7 +496,7 @@ const updateUser = async (req, res) => {
             return res.status(403).json({ success: false, message: "Cannot update this account" });
         }
 
-        const allowedFields = ["name", "email", "phone", "department", "designation", "joiningDate", "status", "reportingTo", "salary", "shift", "employmentType", "noticePeriod", "probationEndDate"];
+        const allowedFields = ["name", "email", "phone", "dob", "maritalStatus", "nationality", "department", "designation", "joiningDate", "status", "reportingTo", "salary", "shift", "employmentType", "noticePeriod", "probationEndDate"];
         const flatUpdates = {};
         for (const field of allowedFields) {
             if (Object.prototype.hasOwnProperty.call(updates, field)) flatUpdates[field] = updates[field];

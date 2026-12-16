@@ -1,6 +1,7 @@
 const Celebration = require("../models/celebration.model");
 const User = require("../models/user.model");
 const moment = require("moment-timezone");
+const { nextAnnualDate } = require("../utils/celebrationDates");
 
 
 // ─────────────────────────────────────────────
@@ -149,15 +150,8 @@ const getUpcomingCelebrations = async (req, res) => {
 
             // ── BIRTHDAY ──────────────────────────
             if (user.dob) {
-                const dob = moment.tz(user.dob, "Asia/Kolkata");
-
-                let nextBirthday = dob.clone().year(nowIST.year());
-
-                // Roll to next year if already passed
-                if (nextBirthday.isBefore(todayMidnight, "day")) {
-                    nextBirthday.year(nowIST.year() + 1);
-                }
-
+                const nextBirthday = nextAnnualDate(user.dob, todayMidnight);
+                if (!nextBirthday) return;
                 const diffDays = nextBirthday.diff(todayMidnight, "days");
 
                 if (diffDays >= 0 && diffDays <= 30) {
@@ -180,11 +174,8 @@ const getUpcomingCelebrations = async (req, res) => {
                 let yearsWorked = nowIST.year() - joining.year();
 
                 // If anniversary hasn't happened yet this year, use previous year's anniversary to calculate yearsWorked
-                let nextAnniversary = joining.clone().year(nowIST.year());
-
-                if (nextAnniversary.isBefore(todayMidnight, "day")) {
-                    nextAnniversary.year(nowIST.year() + 1);
-                }
+                const nextAnniversary = nextAnnualDate(user.joiningDate, todayMidnight);
+                if (!nextAnniversary) return;
 
                 const finalYearsWorked = nextAnniversary.year() - joining.year();
                 if (finalYearsWorked < 1) return;

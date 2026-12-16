@@ -11,7 +11,23 @@ const {
     reviewCorrection,
     deleteCorrection,
     getCorrectionStats,
+    getRecentMissingPunches,
+    recordMissingPunchForEmployee,
 } = require("../controllers/attendanceCorrection.controller");
+
+router.get(
+    "/hr-missed-punches",
+    protect,
+    allowRoles("hr"),
+    getRecentMissingPunches
+);
+
+router.post(
+    "/hr-manual-punch",
+    protect,
+    allowRoles("hr"),
+    recordMissingPunchForEmployee
+);
 
 // ── Stats — HR only ───────────────────────────────────────────────────────────
 router.get(

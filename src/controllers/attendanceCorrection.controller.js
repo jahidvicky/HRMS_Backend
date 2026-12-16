@@ -1,11 +1,13 @@
 const AttendanceCorrection = require("../models/attendanceCorrection.model");
 const Attendance = require("../models/attendance.model");
+const User = require("../models/user.model");
 const { createNotification, broadcastNotification } = require("./notification.controller");
 const Holiday = require("../models/holiday.model");
 const Leave = require("../models/leave.model");
 const moment = require("moment-timezone");
 const { notifyAttendanceCorrectionForReview } = require("../services/emailNotify");
 const { sendRequestEmailToReviewers } = require("../services/requestEmailNotifications");
+const { getMissingPunchAction } = require("../utils/attendanceMissingPunch");
 
 
 const LATE_TRIGGER = 10 * 60 + 15;   // 10:15 → late, quota consumed
@@ -22,7 +24,7 @@ const recalcWorkHours = (punchIn, punchOut) => {
 };
 
 
-const applyCorrection = async (correction, hrUserId) => {
+const applyCorrection = async (correction, hrUserId, { keepAuditSnapshot = false } = {}) => {
     const correctionDateIST = moment(correction.date).tz("Asia/Kolkata");
     const dateString = correctionDateIST.format("YYYY-MM-DD");
     const dayStart = correctionDateIST.clone().startOf("day").toDate();
@@ -35,9 +37,11 @@ const applyCorrection = async (correction, hrUserId) => {
     });
 
     // Snapshot originals BEFORE touching anything
-    correction.originalPunchIn = attendance?.punchIn || null;
-    correction.originalPunchOut = attendance?.punchOut || null;
-    correction.oldStatus = attendance?.status || "absent";
+    if (!keepAuditSnapshot) {
+        correction.originalPunchIn = attendance?.punchIn || null;
+        correction.originalPunchOut = attendance?.punchOut || null;
+        correction.oldStatus = attendance?.status || "absent";
+    }
 
     if (!attendance) {
         attendance = new Attendance({
@@ -475,6 +479,200 @@ const getCorrectionStats = async (req, res) => {
     }
 };
 
+// HR may fill only a missing punch for an employee/TL during the last five
+// calendar days. This deliberately records the manual change as a correction.
+const getRecentMissingPunches = async (req, res) => {
+    try {
+        const nowIST = moment().tz("Asia/Kolkata");
+        const today = nowIST.clone().startOf("day");
+        const days = Array.from({ length: 5 }, (_, offset) => today.clone().subtract(offset, "days"));
+        const workingDays = days.filter(day => day.day() !== 0 && day.day() !== 6);
+        const dateStrings = workingDays.map(day => day.format("YYYY-MM-DD"));
+        if (!dateStrings.length) return res.json({ success: true, punches: [] });
+
+        const employees = await User.find({ role: { $in: ["employee", "tl"] }, status: "active" })
+            .select("name employeeId role department designation joiningDate createdAt relievingDate exitDate shift")
+            .lean();
+        if (!employees.length) return res.json({ success: true, punches: [] });
+        const employeeIds = employees.map(employee => employee._id);
+        const [attendanceRecords, holidays, leaves, pendingCorrections] = await Promise.all([
+            Attendance.find({ user: { $in: employeeIds }, dateString: { $in: dateStrings } }).lean(),
+            Holiday.find({ date: { $gte: workingDays.at(-1).clone().startOf("day").toDate(), $lte: today.clone().endOf("day").toDate() } }).lean(),
+            Leave.find({ user: { $in: employeeIds }, status: "approved", fromDate: { $lte: today.clone().endOf("day").toDate() }, toDate: { $gte: workingDays.at(-1).clone().startOf("day").toDate() } }).lean(),
+            AttendanceCorrection.find({ user: { $in: employeeIds }, status: "pending", date: { $gte: workingDays.at(-1).clone().startOf("day").toDate(), $lte: today.clone().endOf("day").toDate() } }).select("user date type").lean(),
+        ]);
+
+        const attendanceByKey = new Map(attendanceRecords.map(record => [`${record.user}:${record.dateString}`, record]));
+        const holidayDates = new Set(holidays.map(holiday => moment(holiday.date).tz("Asia/Kolkata").format("YYYY-MM-DD")));
+        const pendingByKey = new Set(pendingCorrections.map(correction =>
+            `${correction.user}:${moment(correction.date).tz("Asia/Kolkata").format("YYYY-MM-DD")}`
+        ));
+        const punches = [];
+
+        for (const day of workingDays) {
+            const dateString = day.format("YYYY-MM-DD");
+            if (holidayDates.has(dateString)) continue;
+            const isToday = dateString === today.format("YYYY-MM-DD");
+
+            for (const employee of employees) {
+                const employmentStart = moment(employee.joiningDate || employee.createdAt).tz("Asia/Kolkata").startOf("day");
+                const employmentEndValue = employee.relievingDate || employee.exitDate;
+                if (day.isBefore(employmentStart, "day") || (employmentEndValue && day.isAfter(moment(employmentEndValue).tz("Asia/Kolkata"), "day"))) continue;
+
+                const record = attendanceByKey.get(`${employee._id}:${dateString}`);
+                const leave = leaves.find(item =>
+                    item.user.toString() === employee._id.toString() &&
+                    moment(item.fromDate).tz("Asia/Kolkata").startOf("day").isSameOrBefore(day, "day") &&
+                    moment(item.toDate).tz("Asia/Kolkata").startOf("day").isSameOrAfter(day, "day")
+                );
+                const halfDayLeave = leave && (leave.duration === "half-day" || leave.totalDays === 0.5 || leave.halfDay === true);
+                if (leave && !halfDayLeave) continue;
+                if (pendingByKey.has(`${employee._id}:${dateString}`)) continue;
+
+                const missingField = getMissingPunchAction(record);
+                if (!missingField) continue;
+
+                if (isToday) {
+                    const { shiftEnd, lateTrigger } = require("../utils/attendanceEvaluation").getShiftConfig(employee.shift);
+                    const currentMinutes = nowIST.hour() * 60 + nowIST.minute();
+                    const eligibleAfter = missingField === "punch_in" ? lateTrigger : shiftEnd + 10;
+                    if (currentMinutes < eligibleAfter) continue;
+                }
+
+                punches.push({
+                    userId: employee._id,
+                    name: employee.name,
+                    employeeId: employee.employeeId,
+                    role: employee.role,
+                    department: employee.department,
+                    designation: employee.designation,
+                    date: dateString,
+                    action: missingField,
+                    punchIn: record?.punchIn || null,
+                    punchOut: record?.punchOut || null,
+                });
+            }
+        }
+
+        res.json({ success: true, punches });
+    } catch (error) {
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+const recordMissingPunchForEmployee = async (req, res) => {
+    let correction;
+    let punchReserved = false;
+    try {
+        const { userId, date, action, time, reason } = req.body || {};
+        if (!userId || !/^\d{4}-\d{2}-\d{2}$/.test(date || "") || !["punch_in", "punch_out"].includes(action) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time || "")) {
+            return res.status(400).json({ success: false, message: "Employee, date, missing punch type and valid time are required." });
+        }
+        const trimmedReason = String(reason || "").trim();
+        if (trimmedReason.length < 5 || trimmedReason.length > 300) {
+            return res.status(400).json({ success: false, message: "Enter an audit reason between 5 and 300 characters." });
+        }
+
+        const day = moment.tz(date, "YYYY-MM-DD", true, "Asia/Kolkata");
+        const today = moment().tz("Asia/Kolkata").startOf("day");
+        if (!day.isValid() || day.isAfter(today, "day") || day.isBefore(today.clone().subtract(4, "days"), "day")) {
+            return res.status(400).json({ success: false, message: "HR can update punches only for today and the previous four calendar days." });
+        }
+        if (day.day() === 0 || day.day() === 6) return res.status(400).json({ success: false, message: "Punches cannot be added on weekends." });
+
+        const [employee, holiday, attendance, pendingCorrection] = await Promise.all([
+            User.findOne({ _id: userId, role: { $in: ["employee", "tl"] }, status: "active" })
+                .select("name employeeId joiningDate createdAt relievingDate exitDate shift")
+                .lean(),
+            Holiday.findOne({ date: { $gte: day.clone().startOf("day").toDate(), $lte: day.clone().endOf("day").toDate() } }).lean(),
+            Attendance.findOne({ user: userId, dateString: date }),
+            AttendanceCorrection.findOne({ user: userId, date: day.clone().startOf("day").toDate(), status: "pending" }).lean(),
+        ]);
+        if (!employee) return res.status(404).json({ success: false, message: "Active employee or Team Leader not found." });
+        if (holiday) return res.status(400).json({ success: false, message: "This date is an office holiday." });
+        if (pendingCorrection) return res.status(409).json({ success: false, message: "Resolve the employee's pending attendance correction first." });
+        if (day.isBefore(moment(employee.joiningDate || employee.createdAt).tz("Asia/Kolkata").startOf("day"), "day") ||
+            ((employee.relievingDate || employee.exitDate) && day.isAfter(moment(employee.relievingDate || employee.exitDate).tz("Asia/Kolkata"), "day"))) {
+            return res.status(400).json({ success: false, message: "The employee was not employed on this date." });
+        }
+        const leave = await Leave.findOne({ user: userId, status: "approved", fromDate: { $lte: day.clone().endOf("day").toDate() }, toDate: { $gte: day.clone().startOf("day").toDate() } }).lean();
+        if (leave && !(leave.duration === "half-day" || leave.totalDays === 0.5 || leave.halfDay === true)) {
+            return res.status(400).json({ success: false, message: "No attendance punch is required for an approved full-day leave." });
+        }
+
+        const punchAt = moment.tz(`${date} ${time}`, "YYYY-MM-DD HH:mm", "Asia/Kolkata");
+        if (punchAt.isAfter(moment())) return res.status(400).json({ success: false, message: "Punch time cannot be in the future." });
+        if (action === "punch_in" && attendance?.punchIn) return res.status(409).json({ success: false, message: "Punch-in already exists; HR cannot overwrite it here." });
+        if (action === "punch_out" && !attendance?.punchIn) return res.status(409).json({ success: false, message: "Punch-in must exist before HR can add punch-out." });
+        if (action === "punch_out" && attendance?.punchOut) return res.status(409).json({ success: false, message: "Punch-out already exists; completed punches cannot be changed here." });
+        if (action === "punch_out" && punchAt.isSameOrBefore(attendance.punchIn)) return res.status(400).json({ success: false, message: "Punch-out must be after the recorded punch-in." });
+
+        correction = await AttendanceCorrection.create({
+            user: employee._id,
+            userName: employee.name,
+            employeeId: employee.employeeId,
+            date: day.clone().startOf("day").toDate(),
+            type: action,
+            requestedPunchIn: action === "punch_in" ? punchAt.toDate() : null,
+            requestedPunchOut: action === "punch_out" ? punchAt.toDate() : null,
+            reason: "HR manual missing-punch entry",
+            status: "pending",
+            hrRemark: trimmedReason,
+            originalPunchIn: attendance?.punchIn || null,
+            originalPunchOut: attendance?.punchOut || null,
+            oldStatus: attendance?.status || "absent",
+        });
+
+        const dayStart = day.clone().startOf("day").toDate();
+        const attendanceDoc = action === "punch_in"
+            ? await Attendance.findOneAndUpdate(
+                { user: employee._id, dateString: date, punchIn: null },
+                { $setOnInsert: { user: employee._id, date: dayStart, dateString: date, status: "present" }, $set: { punchIn: punchAt.toDate() } },
+                { new: true, upsert: true, setDefaultsOnInsert: true }
+            )
+            : await Attendance.findOneAndUpdate(
+                { _id: attendance._id, punchIn: { $ne: null }, punchOut: null },
+                { $set: { punchOut: punchAt.toDate() } },
+                { new: true }
+            );
+        if (!attendanceDoc) {
+            correction.status = "cancelled";
+            correction.rejectionReason = "Punch had already been recorded by another action.";
+            await correction.save();
+            return res.status(409).json({ success: false, message: "Attendance changed while saving. Refresh and review the latest record." });
+        }
+        punchReserved = true;
+        const updatedAttendance = await applyCorrection(correction, req.user._id, { keepAuditSnapshot: true });
+        correction.status = "approved";
+        correction.actionBy = req.user._id;
+        correction.actionDate = new Date();
+        correction.newStatus = updatedAttendance.status;
+        correction.attendanceRef = updatedAttendance._id;
+        await correction.save();
+
+        const io = req.app.get("io");
+        io?.to("hr_room").emit("attendance:corrected", {
+            userId: employee._id,
+            attendanceId: updatedAttendance._id,
+            date: updatedAttendance.dateString,
+            punchIn: updatedAttendance.punchIn,
+            punchOut: updatedAttendance.punchOut,
+            status: updatedAttendance.status,
+            isHalfDay: updatedAttendance.isHalfDay,
+            isLate: updatedAttendance.isLate,
+        });
+        res.json({ success: true, message: "Missing punch recorded and attendance recalculated.", attendance: updatedAttendance, correction });
+    } catch (error) {
+        if (correction && correction.status === "pending" && !punchReserved) {
+            correction.status = "cancelled";
+            correction.rejectionReason = "Manual punch operation failed; no completion was recorded.";
+            await correction.save().catch(() => {});
+        }
+        if (error.code === 11000) return res.status(409).json({ success: false, message: "Attendance already changed. Refresh and review the latest record." });
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
 module.exports = {
     applyCorrection: applyCorrection_handler,
     getMyCorrections,
@@ -482,4 +680,6 @@ module.exports = {
     reviewCorrection,
     deleteCorrection,
     getCorrectionStats,
+    getRecentMissingPunches,
+    recordMissingPunchForEmployee,
 };
