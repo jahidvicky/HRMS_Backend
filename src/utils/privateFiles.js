@@ -17,6 +17,49 @@ const makePrivateFileUrl = (userId, storedPath, bucket) => {
     return `/api/private-files/${bucket}/${encodeURIComponent(filename)}?token=${encodeURIComponent(token)}`;
 };
 
+// Authenticated in-app document viewing avoids expiring query-string tokens.
+const serveOwnedEmployeeDocument = async (req, res) => {
+    try {
+        const { type, otherId } = req.params;
+        const User = require("../models/user.model");
+        const owner = await User.findById(req.user._id).select("+documents status").lean();
+        if (!owner || owner.status !== "active") return res.status(401).json({ success: false, message: "Account is not active" });
+
+        const allowedTypes = new Set(["aadhaar", "pan", "passbook"]);
+        let document = null;
+        if (type === "other" && otherId) {
+            document = (owner.documents?.others || []).find(item => item._id?.toString() === otherId);
+        } else if (allowedTypes.has(type)) {
+            document = owner.documents?.[type];
+        }
+        if (!document?.url) return res.status(404).json({ success: false, message: "Document not found" });
+
+        const storedPath = String(document.url).replace(/\\/g, "/");
+        const filename = path.basename(storedPath);
+        if (!storedPath.startsWith("/uploads/documents/") || !filename || filename === "." || filename === "..") {
+            return res.status(404).json({ success: false, message: "Document path is invalid" });
+        }
+        const directory = path.resolve(ROOT, "documents");
+        const filePath = path.resolve(directory, filename);
+        if (!filePath.startsWith(`${directory}${path.sep}`)) return res.status(404).end();
+
+        const extension = path.extname(filename).toLowerCase();
+        const contentType = ({ ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" })[extension];
+        if (!contentType) return res.status(415).json({ success: false, message: "This document format cannot be previewed" });
+        res.set({
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+            "Content-Type": contentType,
+        });
+        return res.sendFile(filePath, error => {
+            if (error && !res.headersSent) res.status(error.statusCode || 404).end();
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: "Could not open document" });
+    }
+};
+
 const servePrivateFile = async (req, res) => {
     try {
         const { bucket, filename } = req.params;
@@ -98,4 +141,4 @@ const servePrivateFile = async (req, res) => {
     }
 };
 
-module.exports = { makePrivateFileUrl, servePrivateFile };
+module.exports = { makePrivateFileUrl, servePrivateFile, serveOwnedEmployeeDocument };

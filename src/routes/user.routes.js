@@ -3,6 +3,7 @@ const router = express.Router();
 
 const protect = require("../middleware/auth.middleware");
 const allowRoles = require("../middleware/role.middleware");
+const { serveOwnedEmployeeDocument } = require("../utils/privateFiles");
 const { requireManageableUser } = require("../utils/accountAccess");
 const {
     uploadAvatar: uploadAvatarMiddleware,
@@ -75,6 +76,11 @@ router.put(
 )
 
 router.get("/me/documents", protect, getEmployeeDocuments);
+router.get("/me/documents/:type/content", protect, serveOwnedEmployeeDocument);
+router.get("/me/documents/other/:otherId/content", protect, (req, res, next) => {
+    req.params.type = "other";
+    next();
+}, serveOwnedEmployeeDocument);
 router.post(
     "/me/documents/:type",
     protect,
