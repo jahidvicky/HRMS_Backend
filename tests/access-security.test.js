@@ -4,6 +4,8 @@ process.env.OFFICE_NETWORK_CIDRS = "203.0.113.0/24,2001:db8::/32";
 const { isOfficeAddress, findApprovedDevice, isWithinOfficeGeofence } = require("../src/utils/attendanceAccess");
 const { canManageRole } = require("../src/utils/accountAccess");
 const { getMissingPunchAction } = require("../src/utils/attendanceMissingPunch");
+const Attendance = require("../src/models/attendance.model");
+const mongoose = require("mongoose");
 
 test("office access checks server IP ranges and handles IPv4 mapped addresses", () => {
     assert.equal(isOfficeAddress("::ffff:203.0.113.4"), true);
@@ -25,6 +27,16 @@ test("mobile attendance GPS access requires accurate coordinates inside the offi
     assert.equal(isWithinOfficeGeofence({ lat: 28.615965, lng: 77.379184, accuracy: 0 }), false);
     assert.equal(isWithinOfficeGeofence({ lat: 28.7, lng: 77.5, accuracy: 10 }), false);
     assert.equal(isWithinOfficeGeofence({ lat: 91, lng: 77.379184, accuracy: 10 }), false);
+});
+
+test("attendance model accepts GPS-verified mobile punches", async () => {
+    const attendance = new Attendance({
+        user: new mongoose.Types.ObjectId(),
+        date: new Date(),
+        dateString: "2026-12-17",
+        verifiedBy: "gps",
+    });
+    await assert.doesNotReject(() => attendance.validate());
 });
 
 test("HR missing-punch actions expose only fields that are actually missing", () => {

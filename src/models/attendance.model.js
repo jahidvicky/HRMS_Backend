@@ -118,6 +118,7 @@ const attendanceSchema = new mongoose.Schema(
             enum: [
                 "ip",
                 "location",
+                "gps",
                 "offline",
                 "device",
             ],
